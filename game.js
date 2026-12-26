@@ -1,6 +1,6 @@
 /**
  * Monsoon Abacus
- * Phase 3: Hillside Paddy Sluice Environment
+ * Phase 4: Terrace-Sluice Abacus Design
  */
 
 "use strict";
@@ -96,6 +96,376 @@ class ScreenManager {
 }
 
 /* ==========================================================================
+   Bead Class (Individual Counter)
+   ========================================================================== */
+
+class Bead {
+  /**
+   * @param {Object} options
+   */
+  constructor({ id, columnIndex, rowIndex, value, x, y, radiusX, radiusY, fillColor, rimColor, isHeaven = false }) {
+    this.id = id;
+    this.columnIndex = columnIndex;
+    this.rowIndex = rowIndex;
+    this.value = value;
+    this.isHeaven = isHeaven;
+
+    // Independent position stored per bead
+    this.x = x;
+    this.y = y;
+    this.radiusX = radiusX;
+    this.radiusY = radiusY;
+
+    // Visual appearance
+    this.fillColor = fillColor;
+    this.rimColor = rimColor;
+    this.isSelected = false;
+    this.isHovered = false;
+  }
+
+  containsPoint(px, py) {
+    const dx = (px - this.x) / this.radiusX;
+    const dy = (py - this.y) / this.radiusY;
+    return dx * dx + dy * dy <= 1.08;
+  }
+
+  draw(ctx) {
+    ctx.save();
+
+    // Selection or hover highlight halo
+    if (this.isSelected || this.isHovered) {
+      ctx.beginPath();
+      ctx.ellipse(this.x, this.y, this.radiusX + 5, this.radiusY + 5, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = this.isSelected ? "#ffe082" : "rgba(110, 198, 217, 0.85)";
+      ctx.lineWidth = this.isSelected ? 3.5 : 2.25;
+      ctx.stroke();
+    }
+
+    // Soft drop shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
+    ctx.beginPath();
+    ctx.ellipse(this.x, this.y + 4, this.radiusX, this.radiusY * 0.94, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bead body with dimensional gradient
+    const grad = ctx.createRadialGradient(
+      this.x - this.radiusX * 0.3,
+      this.y - this.radiusY * 0.35,
+      2,
+      this.x,
+      this.y,
+      this.radiusX * 1.15
+    );
+    grad.addColorStop(0, this.rimColor);
+    grad.addColorStop(0.55, this.fillColor);
+    grad.addColorStop(1, "#1e1a16");
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(this.x, this.y, this.radiusX, this.radiusY, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer contour
+    ctx.strokeStyle = this.isSelected ? "#ffe082" : "rgba(255, 255, 255, 0.2)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Specular highlight
+    ctx.fillStyle = "rgba(255, 255, 255, 0.26)";
+    ctx.beginPath();
+    ctx.ellipse(this.x - this.radiusX * 0.28, this.y - this.radiusY * 0.32, this.radiusX * 0.32, this.radiusY * 0.22, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clear numerical value label
+    ctx.fillStyle = "#f9fbfc";
+    ctx.font = `700 ${Math.round(this.radiusY * 0.9)}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(this.value), this.x, this.y + 1);
+
+    ctx.restore();
+  }
+}
+
+/* ==========================================================================
+   Abacus Class (Terrace-Sluice Board)
+   ========================================================================== */
+
+class Abacus {
+  /**
+   * @param {number} logicalWidth
+   * @param {number} logicalHeight
+   * @param {Object} options
+   */
+  constructor(logicalWidth, logicalHeight, options = {}) {
+    this.columns = options.columns || 5;
+    this.earthRows = options.earthRows || 4;
+    this.heavenRows = options.heavenRows || 1;
+    this.columnTargets = options.targets || [6, 8, 4, 9, 5];
+    this.columnTotals = new Array(this.columns).fill(0);
+
+    // Layout metrics (computed responsively from canvas size)
+    this.x = 0;
+    this.y = 0;
+    this.width = 0;
+    this.height = 0;
+    this.dividerY = 0;
+
+    // Independent Bead instances
+    this.beads = [];
+    this.selectedBead = null;
+
+    this.resize(logicalWidth, logicalHeight);
+  }
+
+  resize(logicalWidth, logicalHeight) {
+    // Responsive sizing with comfortable margins
+    this.width = Math.min(820, logicalWidth * 0.68);
+    this.height = Math.min(410, logicalHeight * 0.58);
+    this.x = (logicalWidth - this.width) / 2;
+    this.y = (logicalHeight - this.height) / 2 + 24;
+    this.dividerY = this.y + this.height * 0.3;
+
+    this.buildBeads();
+  }
+
+  getColumnX(colIndex) {
+    const innerPad = 68;
+    const usableW = this.width - innerPad * 2;
+    const step = this.columns > 1 ? usableW / (this.columns - 1) : 0;
+    return this.x + innerPad + colIndex * step;
+  }
+
+  buildBeads() {
+    const selectedId = this.selectedBead ? this.selectedBead.id : null;
+    this.beads = [];
+
+    const beadPalettes = [
+      { fill: "#c96f43", rim: "#e89c72" }, // Terracotta
+      { fill: "#3e8b7d", rim: "#72bfb0" }, // Celadon jade
+      { fill: "#c4943a", rim: "#e8c474" }, // Brass amber
+      { fill: "#4b7da8", rim: "#82b4de" }, // Monsoon blue
+      { fill: "#8c5b6e", rim: "#c48fa3" }, // Plum wood
+    ];
+
+    const beadRx = Math.min(34, (this.width / this.columns) * 0.24);
+    const beadRy = 18;
+    const earthValues = [1, 1, 1, 1];
+
+    for (let col = 0; col < this.columns; col++) {
+      const cx = this.getColumnX(col);
+      const palette = beadPalettes[col % beadPalettes.length];
+
+      // Upper "Heaven" bead (value 5)
+      const heavenY = this.y + (this.dividerY - this.y) * 0.5;
+      const heavenBead = new Bead({
+        id: `c${col}_h0`,
+        columnIndex: col,
+        rowIndex: 0,
+        value: 5,
+        x: cx,
+        y: heavenY,
+        radiusX: beadRx,
+        radiusY: beadRy,
+        fillColor: "#b8872f",
+        rimColor: "#ebd086",
+        isHeaven: true,
+      });
+      if (heavenBead.id === selectedId) {
+        heavenBead.isSelected = true;
+        this.selectedBead = heavenBead;
+      }
+      this.beads.push(heavenBead);
+
+      // Lower "Earth" beads (value 1 each)
+      const earthTop = this.dividerY + 42;
+      const earthBottom = this.y + this.height - 46;
+      const spacing = this.earthRows > 1 ? (earthBottom - earthTop) / (this.earthRows - 1) : 0;
+
+      for (let row = 0; row < this.earthRows; row++) {
+        const by = earthTop + row * spacing;
+        const bead = new Bead({
+          id: `c${col}_e${row}`,
+          columnIndex: col,
+          rowIndex: row + 1,
+          value: earthValues[row % earthValues.length],
+          x: cx,
+          y: by,
+          radiusX: beadRx,
+          radiusY: beadRy,
+          fillColor: palette.fill,
+          rimColor: palette.rim,
+          isHeaven: false,
+        });
+        if (bead.id === selectedId) {
+          bead.isSelected = true;
+          this.selectedBead = bead;
+        }
+        this.beads.push(bead);
+      }
+    }
+  }
+
+  handlePointerMove(px, py) {
+    let anyHovered = false;
+    for (const bead of this.beads) {
+      const hit = bead.containsPoint(px, py);
+      bead.isHovered = hit;
+      if (hit) anyHovered = true;
+    }
+    return anyHovered;
+  }
+
+  handlePointerDown(px, py) {
+    let hitBead = null;
+    for (const bead of this.beads) {
+      if (bead.containsPoint(px, py)) {
+        hitBead = bead;
+        break;
+      }
+    }
+
+    if (hitBead) {
+      for (const b of this.beads) {
+        b.isSelected = b === hitBead;
+      }
+      this.selectedBead = hitBead;
+      return hitBead;
+    }
+
+    return null;
+  }
+
+  draw(ctx) {
+    const { x, y, width, height, dividerY } = this;
+
+    ctx.save();
+
+    // Soft ambient shadow behind board
+    ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
+    this.roundRect(ctx, x + 8, y + 12, width, height, 18);
+    ctx.fill();
+
+    // Inner recessed backboard (semi-opaque dark teak for crisp contrast over paddy scene)
+    const boardGrad = ctx.createLinearGradient(x, y, x, y + height);
+    boardGrad.addColorStop(0, "rgba(25, 38, 43, 0.92)");
+    boardGrad.addColorStop(1, "rgba(15, 24, 29, 0.95)");
+    ctx.fillStyle = boardGrad;
+    this.roundRect(ctx, x, y, width, height, 16);
+    ctx.fill();
+
+    // Subtle horizontal bead track grooves
+    ctx.strokeStyle = "rgba(110, 198, 217, 0.08)";
+    ctx.lineWidth = 1.5;
+    for (let i = 1; i <= 4; i++) {
+      const trackY = dividerY + 18 + ((height - (dividerY - y) - 42) / 5) * i;
+      ctx.beginPath();
+      ctx.moveTo(x + 26, trackY);
+      ctx.lineTo(x + width - 26, trackY);
+      ctx.stroke();
+    }
+
+    // Vertical brass-and-wood column rods + target indicators
+    for (let col = 0; col < this.columns; col++) {
+      const cx = this.getColumnX(col);
+
+      // Column target badge above the frame
+      const badgeW = 54;
+      const badgeH = 30;
+      const badgeX = cx - badgeW / 2;
+      const badgeY = y - 42;
+      ctx.fillStyle = "rgba(16, 36, 44, 0.92)";
+      ctx.strokeStyle = "rgba(212, 168, 83, 0.72)";
+      ctx.lineWidth = 1.75;
+      this.roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f2d68a";
+      ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`T:${this.columnTargets[col]}`, cx, badgeY + badgeH / 2 + 1);
+
+      // Vertical rod track
+      const rodGrad = ctx.createLinearGradient(cx - 4, 0, cx + 4, 0);
+      rodGrad.addColorStop(0, "#4a3822");
+      rodGrad.addColorStop(0.5, "#b99457");
+      rodGrad.addColorStop(1, "#3b2c1a");
+      ctx.fillStyle = rodGrad;
+      ctx.fillRect(cx - 4, y + 14, 8, height - 28);
+
+      // Current column total below the frame
+      ctx.fillStyle = "rgba(232, 241, 242, 0.78)";
+      ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(`${this.columnTotals[col]}`, cx, y + height + 18);
+    }
+
+    // Horizontal wooden divider rail (separating Heaven and Earth decks)
+    const railGrad = ctx.createLinearGradient(0, dividerY - 9, 0, dividerY + 9);
+    railGrad.addColorStop(0, "#8f653c");
+    railGrad.addColorStop(0.5, "#694626");
+    railGrad.addColorStop(1, "#3d2815");
+    ctx.fillStyle = railGrad;
+    ctx.fillRect(x + 12, dividerY - 9, width - 24, 18);
+
+    // Subtle brass rivets along the horizontal rail
+    ctx.fillStyle = "#d4a853";
+    for (let col = 0; col < this.columns; col++) {
+      const cx = this.getColumnX(col);
+      ctx.beginPath();
+      ctx.arc(cx, dividerY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Outer wooden frame rails
+    ctx.strokeStyle = "#7a5330";
+    ctx.lineWidth = 14;
+    this.roundRect(ctx, x, y, width, height, 16);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(212, 168, 83, 0.55)";
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, x - 6, y - 6, width + 12, height + 12, 20);
+    ctx.stroke();
+
+    // Draw all individual beads
+    for (const bead of this.beads) {
+      bead.draw(ctx);
+    }
+
+    // Selected bead readout beneath the board
+    if (this.selectedBead) {
+      ctx.fillStyle = "rgba(255, 224, 130, 0.9)";
+      ctx.font = '500 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = "center";
+      ctx.fillText(
+        `Selected: ${this.selectedBead.id} (col ${this.selectedBead.columnIndex + 1}, value ${this.selectedBead.value})`,
+        x + width / 2,
+        y + height + 40
+      );
+    }
+
+    ctx.restore();
+  }
+
+  roundRect(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+}
+
+/* ==========================================================================
    Game Class
    ========================================================================== */
 
@@ -148,6 +518,9 @@ class Game {
 
     // Interactive UI buttons rebuilt per active screen (in logical coords)
     this.buttons = [];
+
+    // Main terrace-sluice abacus board
+    this.abacus = new Abacus(this.logicalWidth, this.logicalHeight);
 
     // ----------------------------------------------------------------------
     // Input State (in logical coordinates)
@@ -237,6 +610,10 @@ class Game {
     // Transform so all drawing uses logical (1280 x 720) coordinates
     const totalScale = this.scale * this.dpr;
     this.ctx.setTransform(totalScale, 0, 0, totalScale, 0, 0);
+
+    if (this.abacus) {
+      this.abacus.resize(this.logicalWidth, this.logicalHeight);
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -391,7 +768,11 @@ class Game {
     const hoveringButton = this.buttons.some((btn) =>
       this.isPointInButton(pos.x, pos.y, btn)
     );
-    this.canvas.style.cursor = hoveringButton ? "pointer" : "default";
+    const hoveringBead =
+      this.screens.is(SCREENS.GAMEPLAY) && this.abacus
+        ? this.abacus.handlePointerMove(pos.x, pos.y)
+        : false;
+    this.canvas.style.cursor = hoveringButton || hoveringBead ? "pointer" : "default";
   }
 
   handlePointerDown(event) {
@@ -403,8 +784,12 @@ class Game {
     for (const btn of this.buttons) {
       if (this.isPointInButton(pos.x, pos.y, btn)) {
         btn.onClick();
-        break;
+        return;
       }
+    }
+
+    if (this.screens.is(SCREENS.GAMEPLAY) && this.abacus) {
+      this.abacus.handlePointerDown(pos.x, pos.y);
     }
   }
 
@@ -786,7 +1171,7 @@ class Game {
   }
 
   /**
-   * Layer 2: Gameplay objects (abacus frame placeholder for active gameplay).
+   * Layer 2: Gameplay objects (terrace-sluice abacus board).
    */
   renderGameplayObjects(ctx) {
     const screen = this.screens.getScreen();
@@ -799,45 +1184,9 @@ class Game {
       return;
     }
 
-    const w = this.logicalWidth;
-    const h = this.logicalHeight;
-
-    // Placeholder abacus frame silhouette centered in logical space
-    const frameW = 760;
-    const frameH = 340;
-    const frameX = (w - frameW) / 2;
-    const frameY = (h - frameH) / 2 + 12;
-
-    ctx.save();
-    ctx.fillStyle = "rgba(18, 34, 42, 0.72)";
-    ctx.strokeStyle = "rgba(212, 168, 83, 0.45)";
-    ctx.lineWidth = 3;
-    this.roundRect(ctx, frameX, frameY, frameW, frameH, 16);
-    ctx.fill();
-    ctx.stroke();
-
-    // Horizontal rods placeholder
-    const rows = 5;
-    ctx.strokeStyle = "rgba(143, 169, 179, 0.35)";
-    ctx.lineWidth = 2;
-    for (let i = 1; i <= rows; i++) {
-      const y = frameY + (frameH / (rows + 1)) * i;
-      ctx.beginPath();
-      ctx.moveTo(frameX + 36, y);
-      ctx.lineTo(frameX + frameW - 36, y);
-      ctx.stroke();
+    if (this.abacus) {
+      this.abacus.draw(ctx);
     }
-
-    ctx.fillStyle = "rgba(232, 241, 242, 0.65)";
-    ctx.font = '500 20px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(
-      `Level ${this.state.selectedLevel} — Gameplay Area (Phase 2)`,
-      w / 2,
-      frameY - 26
-    );
-    ctx.restore();
   }
 
   /**
