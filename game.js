@@ -861,7 +861,7 @@ const GRAVITY_SYMBOLS = Object.freeze({
 
 const LEVEL_PRESETS = Object.freeze({
   1: { name: "Calm Hillside Sluices", targets: [6, 5, 4, 3, 5], ledgerCountdown: 12, ledgerTimeSeconds: 120, waterFillMultiplier: 0.6, gravityDirection: "down", gravityRotationEnabled: false, gravityActionsPerRotation: 5, totalObjectives: 5 },
-  2: { name: "Monsoon Gravity Shift", targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 80, waterFillMultiplier: 1.0, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  2: { name: "Monsoon Gravity Shift", targets: [7, 8, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 75, waterFillMultiplier: 1.1, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
   3: { name: "Upper Ridge Channels", targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, ledgerTimeSeconds: 70, waterFillMultiplier: 1.15, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
   4: { name: "Floodgate Surge", targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, ledgerTimeSeconds: 65, waterFillMultiplier: 1.25, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
   5: { name: "Terrace Cascade", targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, ledgerTimeSeconds: 60, waterFillMultiplier: 1.35, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
