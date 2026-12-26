@@ -408,6 +408,57 @@ class Abacus {
     return this.getBalancedCount() === this.columns;
   }
 
+  /**
+   * Apply the current gravity direction to all beads along their assigned
+   * rails while enforcing non-overlapping collision spacing and track bounds.
+   */
+  applyGravity(direction) {
+    const minSpacing = 18 * 2 + 2; // bead.radiusY * 2 + 2
+
+    for (let col = 0; col < this.columns; col++) {
+      for (const isHeaven of [true, false]) {
+        const deck = this.beads
+          .filter((b) => b.columnIndex === col && b.isHeaven === isHeaven)
+          .sort((a, b) => a.targetY - b.targetY);
+
+        if (deck.length === 0) continue;
+
+        const minY = deck[0].minY;
+        const maxY = deck[0].maxY;
+
+        if (direction === "down") {
+          // Pack beads toward the bottom of their deck
+          for (let i = deck.length - 1; i >= 0; i--) {
+            const target = i === deck.length - 1
+              ? maxY
+              : Math.min(maxY, deck[i + 1].targetY - minSpacing);
+            deck[i].setTargetY(target);
+            deck[i].flashFeedback(true);
+          }
+        } else if (direction === "up") {
+          // Pack beads toward the top of their deck
+          for (let i = 0; i < deck.length; i++) {
+            const target = i === 0
+              ? minY
+              : Math.max(minY, deck[i - 1].targetY + minSpacing);
+            deck[i].setTargetY(target);
+            deck[i].flashFeedback(true);
+          }
+        } else {
+          // Lateral gravity ("left" / "right"): gently settle toward deck midpoint
+          const mid = (minY + maxY) / 2;
+          const totalSpan = (deck.length - 1) * minSpacing;
+          const startY = Math.max(minY, mid - totalSpan / 2);
+          for (let i = 0; i < deck.length; i++) {
+            deck[i].setTargetY(startY + i * minSpacing);
+          }
+        }
+      }
+    }
+
+    this.recalculateColumnTotals();
+  }
+
   update(dt) {
     for (const bead of this.beads) {
       bead.update(dt);
@@ -1256,6 +1307,7 @@ class Game {
     if (
       this.screens.is(SCREENS.GAMEPLAY) &&
       !this.state.isLedgerLocked &&
+      this.state.gravityFlashTimer <= 0.25 &&
       this.abacus
     ) {
       this.abacus.handlePointerDown(pos.x, pos.y);
@@ -1267,8 +1319,13 @@ class Game {
     if (this.abacus) {
       const released = this.abacus.handlePointerUp();
       if (released) {
+        const prevDir = this.state.gravityDirection;
         this.state.syncBeadsFromAbacus(this.abacus);
         this.state.recordAction();
+        if (this.state.gravityDirection !== prevDir) {
+          this.abacus.applyGravity(this.state.gravityDirection);
+          this.state.syncBeadsFromAbacus(this.abacus);
+        }
       }
     }
   }
@@ -1287,24 +1344,35 @@ class Game {
       return;
     }
 
-    // Keyboard bead selection and sliding during active gameplay (unless locked)
+    // Keyboard bead selection and sliding during active gameplay (unless locked or mid-rotation)
     if (
       screen === SCREENS.GAMEPLAY &&
       !this.state.isLedgerLocked &&
+      this.state.gravityFlashTimer <= 0.25 &&
       this.abacus
     ) {
       const step = 28;
       if (event.code === "ArrowUp" || event.code === "KeyW") {
         event.preventDefault();
         if (this.abacus.moveSelectedBead(-step)) {
+          const prevDir = this.state.gravityDirection;
           this.state.syncBeadsFromAbacus(this.abacus);
           this.state.recordAction();
+          if (this.state.gravityDirection !== prevDir) {
+            this.abacus.applyGravity(this.state.gravityDirection);
+            this.state.syncBeadsFromAbacus(this.abacus);
+          }
         }
       } else if (event.code === "ArrowDown" || event.code === "KeyS") {
         event.preventDefault();
         if (this.abacus.moveSelectedBead(step)) {
+          const prevDir = this.state.gravityDirection;
           this.state.syncBeadsFromAbacus(this.abacus);
           this.state.recordAction();
+          if (this.state.gravityDirection !== prevDir) {
+            this.abacus.applyGravity(this.state.gravityDirection);
+            this.state.syncBeadsFromAbacus(this.abacus);
+          }
         }
       } else if (event.code === "ArrowRight" || event.code === "KeyD" || event.code === "Tab") {
         event.preventDefault();
