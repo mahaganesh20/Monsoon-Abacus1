@@ -113,14 +113,58 @@ class Bead {
     // Independent position stored per bead
     this.x = x;
     this.y = y;
+    this.targetY = y;
+    this.minY = y - 24;
+    this.maxY = y + 24;
     this.radiusX = radiusX;
     this.radiusY = radiusY;
 
-    // Visual appearance
+    // Visual appearance & interaction state
     this.fillColor = fillColor;
     this.rimColor = rimColor;
     this.isSelected = false;
     this.isHovered = false;
+    this.isDragging = false;
+    this.feedbackColor = null;
+    this.feedbackTimer = 0;
+  }
+
+  setTrackBounds(minY, maxY) {
+    this.minY = Math.min(minY, maxY);
+    this.maxY = Math.max(minY, maxY);
+    this.y = Math.min(this.maxY, Math.max(this.minY, this.y));
+    this.targetY = Math.min(this.maxY, Math.max(this.minY, this.targetY));
+  }
+
+  setTargetY(nextY) {
+    const clamped = Math.min(this.maxY, Math.max(this.minY, nextY));
+    const wasClamped = Math.abs(clamped - nextY) > 0.5;
+    this.targetY = clamped;
+    return !wasClamped;
+  }
+
+  flashFeedback(isValid) {
+    this.feedbackColor = isValid ? "rgba(110, 224, 160, 0.9)" : "rgba(235, 110, 95, 0.95)";
+    this.feedbackTimer = 0.25;
+  }
+
+  update(dt) {
+    // Smooth exponential ease toward targetY when not directly dragged
+    if (!this.isDragging) {
+      const diff = this.targetY - this.y;
+      if (Math.abs(diff) > 0.25) {
+        this.y += diff * Math.min(1, dt * 16);
+      } else {
+        this.y = this.targetY;
+      }
+    }
+
+    if (this.feedbackTimer > 0) {
+      this.feedbackTimer = Math.max(0, this.feedbackTimer - dt);
+      if (this.feedbackTimer === 0) {
+        this.feedbackColor = null;
+      }
+    }
   }
 
   containsPoint(px, py) {
@@ -132,12 +176,14 @@ class Bead {
   draw(ctx) {
     ctx.save();
 
-    // Selection or hover highlight halo
-    if (this.isSelected || this.isHovered) {
+    // Selection, hover, or movement feedback halo
+    if (this.feedbackColor || this.isSelected || this.isHovered) {
       ctx.beginPath();
       ctx.ellipse(this.x, this.y, this.radiusX + 5, this.radiusY + 5, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = this.isSelected ? "#ffe082" : "rgba(110, 198, 217, 0.85)";
-      ctx.lineWidth = this.isSelected ? 3.5 : 2.25;
+      ctx.strokeStyle =
+        this.feedbackColor ||
+        (this.isSelected ? "#ffe082" : "rgba(110, 198, 217, 0.85)");
+      ctx.lineWidth = this.isSelected || this.feedbackColor ? 3.5 : 2.25;
       ctx.stroke();
     }
 
@@ -257,7 +303,9 @@ class Abacus {
       const palette = beadPalettes[col % beadPalettes.length];
 
       // Upper "Heaven" bead (value 5)
-      const heavenY = this.y + (this.dividerY - this.y) * 0.5;
+      const heavenMinY = this.y + 30;
+      const heavenMaxY = this.dividerY - 29;
+      const heavenY = heavenMinY + 2;
       const heavenBead = new Bead({
         id: `c${col}_h0`,
         columnIndex: col,
@@ -271,6 +319,7 @@ class Abacus {
         rimColor: "#ebd086",
         isHeaven: true,
       });
+      heavenBead.setTrackBounds(heavenMinY, heavenMaxY);
       if (heavenBead.id === selectedId) {
         heavenBead.isSelected = true;
         this.selectedBead = heavenBead;
@@ -279,7 +328,7 @@ class Abacus {
 
       // Lower "Earth" beads (value 1 each)
       const earthTop = this.dividerY + 42;
-      const earthBottom = this.y + this.height - 46;
+      const earthBottom = this.y + this.height - 42;
       const spacing = this.earthRows > 1 ? (earthBottom - earthTop) / (this.earthRows - 1) : 0;
 
       for (let row = 0; row < this.earthRows; row++) {
@@ -297,6 +346,7 @@ class Abacus {
           rimColor: palette.rim,
           isHeaven: false,
         });
+        bead.setTrackBounds(this.dividerY + 30, this.y + this.height - 34);
         if (bead.id === selectedId) {
           bead.isSelected = true;
           this.selectedBead = bead;
@@ -304,9 +354,71 @@ class Abacus {
         this.beads.push(bead);
       }
     }
+    this.recalculateColumnTotals();
+  }
+
+  recalculateColumnTotals() {
+    this.columnTotals.fill(0);
+    for (const bead of this.beads) {
+      // A bead counts toward its column when slid closer to the center divider
+      const mid = (bead.minY + bead.maxY) / 2;
+      const isActive = bead.isHeaven ? bead.targetY >= mid : bead.targetY <= mid;
+      if (isActive) {
+        this.columnTotals[bead.columnIndex] += bead.value;
+      }
+    }
+  }
+
+  update(dt) {
+    for (const bead of this.beads) {
+      bead.update(dt);
+    }
+  }
+
+  selectBead(bead) {
+    for (const b of this.beads) {
+      b.isSelected = b === bead;
+    }
+    this.selectedBead = bead || null;
+  }
+
+  moveSelectedBead(deltaY) {
+    if (!this.selectedBead) {
+      if (this.beads.length > 0) this.selectBead(this.beads[0]);
+      return false;
+    }
+    const bead = this.selectedBead;
+    const isValid = bead.setTargetY(bead.targetY + deltaY);
+    bead.flashFeedback(isValid);
+    if (isValid) {
+      this.recalculateColumnTotals();
+    }
+    return isValid;
+  }
+
+  cycleSelectedBead(step) {
+    if (this.beads.length === 0) return;
+    if (!this.selectedBead) {
+      this.selectBead(this.beads[0]);
+      return;
+    }
+    const idx = this.beads.indexOf(this.selectedBead);
+    const nextIdx = (idx + step + this.beads.length) % this.beads.length;
+    this.selectBead(this.beads[nextIdx]);
   }
 
   handlePointerMove(px, py) {
+    if (this.selectedBead && this.selectedBead.isDragging) {
+      const bead = this.selectedBead;
+      const withinBounds = bead.setTargetY(py);
+      bead.y = bead.targetY;
+      if (!withinBounds) {
+        bead.flashFeedback(false);
+      }
+      this.recalculateColumnTotals();
+      return true;
+    }
+
     let anyHovered = false;
     for (const bead of this.beads) {
       const hit = bead.containsPoint(px, py);
@@ -326,13 +438,23 @@ class Abacus {
     }
 
     if (hitBead) {
-      for (const b of this.beads) {
-        b.isSelected = b === hitBead;
-      }
-      this.selectedBead = hitBead;
+      this.selectBead(hitBead);
+      hitBead.isDragging = true;
+      hitBead.flashFeedback(true);
       return hitBead;
     }
 
+    return null;
+  }
+
+  handlePointerUp() {
+    if (this.selectedBead && this.selectedBead.isDragging) {
+      const bead = this.selectedBead;
+      bead.isDragging = false;
+      this.recalculateColumnTotals();
+      bead.flashFeedback(true);
+      return bead;
+    }
     return null;
   }
 
@@ -969,6 +1091,13 @@ class Game {
 
   handlePointerUp() {
     this.input.isPointerDown = false;
+    if (this.abacus) {
+      const released = this.abacus.handlePointerUp();
+      if (released) {
+        this.state.syncBeadsFromAbacus(this.abacus);
+        this.state.recordAction();
+      }
+    }
   }
 
   handleKeyDown(event) {
@@ -981,6 +1110,31 @@ class Game {
         this.setScreen(SCREENS.PAUSE);
       } else if (screen === SCREENS.PAUSE) {
         this.setScreen(SCREENS.GAMEPLAY);
+      }
+      return;
+    }
+
+    // Keyboard bead selection and sliding during active gameplay
+    if (screen === SCREENS.GAMEPLAY && this.abacus) {
+      const step = 28;
+      if (event.code === "ArrowUp" || event.code === "KeyW") {
+        event.preventDefault();
+        if (this.abacus.moveSelectedBead(-step)) {
+          this.state.syncBeadsFromAbacus(this.abacus);
+          this.state.recordAction();
+        }
+      } else if (event.code === "ArrowDown" || event.code === "KeyS") {
+        event.preventDefault();
+        if (this.abacus.moveSelectedBead(step)) {
+          this.state.syncBeadsFromAbacus(this.abacus);
+          this.state.recordAction();
+        }
+      } else if (event.code === "ArrowRight" || event.code === "KeyD" || event.code === "Tab") {
+        event.preventDefault();
+        this.abacus.cycleSelectedBead(1);
+      } else if (event.code === "ArrowLeft" || event.code === "KeyA") {
+        event.preventDefault();
+        this.abacus.cycleSelectedBead(-1);
       }
     }
   }
@@ -1012,6 +1166,9 @@ class Game {
     // Pause rain animation while on the Pause screen
     if (!this.screens.is(SCREENS.PAUSE)) {
       this.updateBackground(dt);
+      if (this.abacus) {
+        this.abacus.update(dt);
+      }
     }
   }
 
