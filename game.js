@@ -749,6 +749,32 @@ class Abacus {
    Centralized Game State & Level Data
    ========================================================================== */
 
+const TUTORIAL_STEPS = Object.freeze([
+  {
+    id: "welcome",
+    title: "Terrace-Sluice Abacus",
+    text: "Match each column sum to the gold target badge (T:value) above the rod.",
+    highlightBeadId: null,
+  },
+  {
+    id: "select",
+    title: "Select a Bead",
+    text: "Click the highlighted 5-bead in Column 1 (or press Arrow keys / Tab).",
+    highlightBeadId: "c0_h0",
+  },
+  {
+    id: "slide",
+    title: "Slide Toward the Rail",
+    text: "Drag the 5-bead down toward the center wooden rail (or press Down / S).",
+    highlightBeadId: "c0_h0",
+  },
+  {
+    id: "balance",
+    title: "Balance Column 1",
+    text: "Now slide a 1-bead up to hit 6/6. Green means balanced!",
+    highlightBeadId: "c0_e0",
+  },
+]);
 const GRAVITY_DIRECTIONS = Object.freeze(["down", "left", "up", "right"]);
 const GRAVITY_SYMBOLS = Object.freeze({
   down: "↓",
@@ -1020,6 +1046,10 @@ class Game {
         this.state.resetLevel(this.abacus);
       }
     });
+
+    // Level 1 guided tutorial state
+    this.tutorialStep = 0;
+    this.tutorialComplete = false;
 
     // Background ambience & hillside paddy environment data
     this.raindrops = this.createRaindrops();
@@ -1999,6 +2029,95 @@ class Game {
     this.drawButton(ctx, w - 156, 20, 120, 42, "Pause", () => {
       this.setScreen(SCREENS.PAUSE);
     });
+
+    // Level 1 guided tutorial overlay
+    if (
+      this.state.selectedLevel === 1 &&
+      !this.tutorialComplete &&
+      this.tutorialStep < TUTORIAL_STEPS.length
+    ) {
+      const step = TUTORIAL_STEPS[this.tutorialStep];
+
+      // Auto-advance interactive steps when the player performs them
+      if (step.id === "select" && this.abacus && this.abacus.selectedBead && this.abacus.selectedBead.id === "c0_h0") {
+        this.tutorialStep += 1;
+      } else if (step.id === "slide" && this.abacus && this.abacus.calculateColumnSum(0) >= 5) {
+        this.tutorialStep += 1;
+      } else if (step.id === "balance" && this.abacus && this.abacus.getColumnStatus(0) === "balanced") {
+        this.tutorialComplete = true;
+      }
+
+      if (!this.tutorialComplete && this.tutorialStep < TUTORIAL_STEPS.length) {
+        const active = TUTORIAL_STEPS[this.tutorialStep];
+
+        // Pulse ring around the relevant tutorial bead
+        if (active.highlightBeadId && this.abacus) {
+          const targetBead = this.abacus.beads.find((b) => b.id === active.highlightBeadId);
+          if (targetBead) {
+            const p = 0.55 + 0.45 * Math.sin(this.elapsedTime * 7);
+            ctx.save();
+            ctx.strokeStyle = `rgba(110, 224, 160, ${p})`;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.ellipse(
+              targetBead.x,
+              targetBead.y,
+              targetBead.radiusX + 10,
+              targetBead.radiusY + 10,
+              0,
+              0,
+              Math.PI * 2
+            );
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Compact tutorial banner near the bottom edge
+        const bw = 640;
+        const bh = 62;
+        const bx = (w - bw) / 2;
+        const by = this.logicalHeight - 98;
+        ctx.save();
+        ctx.fillStyle = "rgba(11, 24, 31, 0.92)";
+        ctx.strokeStyle = "rgba(110, 224, 160, 0.7)";
+        ctx.lineWidth = 1.75;
+        this.roundRect(ctx, bx, by, bw, bh, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#7ee0a8";
+        ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          `TUTORIAL ${this.tutorialStep + 1}/${TUTORIAL_STEPS.length} — ${active.title}`,
+          bx + 18,
+          by + 20
+        );
+
+        ctx.fillStyle = GAME_CONFIG.colors.textPrimary;
+        ctx.font = '400 14px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(active.text, bx + 18, by + 42);
+        ctx.restore();
+
+        this.drawButton(
+          ctx,
+          bx + bw - 102,
+          by + 15,
+          86,
+          32,
+          this.tutorialStep === 0 ? "Next" : "Skip",
+          () => {
+            if (this.tutorialStep === 0) {
+              this.tutorialStep += 1;
+            } else {
+              this.tutorialComplete = true;
+            }
+          }
+        );
+      }
+    }
 
     // Small state-preview controls for Phase 2 verification
     this.drawButton(ctx, w - 420, 20, 120, 42, "Victory", () => {
