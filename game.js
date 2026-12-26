@@ -1133,6 +1133,7 @@ class Game {
     this.riceTufts = this.createRiceTufts();
     this.waterRipples = this.createWaterRipples();
     this.rocks = this.createRocks();
+    this.particles = [];
     this.waterFlowOffset = 0;
 
     // Interactive UI buttons rebuilt per active screen (in logical coords)
@@ -1431,6 +1432,10 @@ class Game {
         if (this.state.gravityDirection !== prevDir) {
           this.abacus.applyGravity(this.state.gravityDirection);
           this.state.syncBeadsFromAbacus(this.abacus);
+          this.spawnParticles(this.logicalWidth / 2, this.logicalHeight / 2, "#ffe082", 16);
+        } else if (this.abacus.getColumnStatus(released.columnIndex) === "balanced") {
+          const cx = this.abacus.getColumnX(released.columnIndex);
+          this.spawnParticles(cx, this.abacus.y - 24, "#6ee0a0", 12);
         }
       }
     }
@@ -1522,6 +1527,7 @@ class Game {
     // Pause rain animation while on the Pause screen
     if (!this.screens.is(SCREENS.PAUSE)) {
       this.updateBackground(dt);
+      this.updateParticles(dt);
       if (this.abacus) {
         this.abacus.update(dt);
       }
@@ -1912,6 +1918,50 @@ class Game {
     ctx.restore();
   }
 
+  spawnParticles(x, y, color, count = 10) {
+    if (this.particles.length > 50) return;
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+      const speed = 45 + Math.random() * 95;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 25,
+        life: 0.45 + Math.random() * 0.3,
+        maxLife: 0.75,
+        size: 2.5 + Math.random() * 2.5,
+        color,
+      });
+    }
+  }
+
+  updateParticles(dt) {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 120 * dt; // subtle gravity
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+      }
+    }
+  }
+
+  renderParticles(ctx) {
+    if (this.particles.length === 0) return;
+    ctx.save();
+    for (const p of this.particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   /**
    * Layer 2: Gameplay objects (terrace-sluice abacus board).
    */
@@ -1930,6 +1980,7 @@ class Game {
       this.abacus.isSplitLane = this.state.selectedLevel >= 2;
       this.abacus.draw(ctx);
     }
+    this.renderParticles(ctx);
   }
 
   /**
