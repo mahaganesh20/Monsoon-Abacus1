@@ -691,12 +691,12 @@ class Abacus {
    ========================================================================== */
 
 const LEVEL_PRESETS = Object.freeze({
-  1: { targets: [6, 8, 4, 9, 5], ledgerCountdown: 10, gravityDirection: "down", totalObjectives: 5 },
-  2: { targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, gravityDirection: "down", totalObjectives: 5 },
-  3: { targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, gravityDirection: "up", totalObjectives: 5 },
-  4: { targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, gravityDirection: "up", totalObjectives: 5 },
-  5: { targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, gravityDirection: "down", totalObjectives: 5 },
-  6: { targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, gravityDirection: "up", totalObjectives: 5 },
+  1: { targets: [6, 8, 4, 9, 5], ledgerCountdown: 10, ledgerTimeSeconds: 90, gravityDirection: "down", totalObjectives: 5 },
+  2: { targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 80, gravityDirection: "down", totalObjectives: 5 },
+  3: { targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, ledgerTimeSeconds: 70, gravityDirection: "up", totalObjectives: 5 },
+  4: { targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, ledgerTimeSeconds: 65, gravityDirection: "up", totalObjectives: 5 },
+  5: { targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, ledgerTimeSeconds: 60, gravityDirection: "down", totalObjectives: 5 },
+  6: { targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, ledgerTimeSeconds: 50, gravityDirection: "up", totalObjectives: 5 },
 });
 
 class GameState {
@@ -712,9 +712,12 @@ class GameState {
     this.completedObjectives = 0;
     this.totalObjectives = 5;
 
-    // Actions & ledger
+    // Actions & ledger countdown timer
     this.playerActions = 0;
     this.ledgerCountdown = 10;
+    this.ledgerTimeMax = 90;
+    this.ledgerTimeRemaining = 90;
+    this.isLedgerLocked = false;
 
     // Physics / environment state
     this.gravityDirection = "down"; // "down" | "up"
@@ -759,6 +762,9 @@ class GameState {
     this.totalObjectives = preset.totalObjectives;
     this.playerActions = 0;
     this.ledgerCountdown = preset.ledgerCountdown;
+    this.ledgerTimeMax = preset.ledgerTimeSeconds;
+    this.ledgerTimeRemaining = preset.ledgerTimeSeconds;
+    this.isLedgerLocked = false;
     this.gravityDirection = preset.gravityDirection;
     this.waterPressure = 0;
     this.isOverflowing = false;
@@ -822,13 +828,20 @@ class GameState {
   }
 
   recordAction() {
-    if (this.isVictory || this.isFailure || this.isPaused) return;
+    if (this.isVictory || this.isFailure || this.isPaused || this.isLedgerLocked) return;
     this.playerActions += 1;
     this.ledgerCountdown = Math.max(0, this.ledgerCountdown - 1);
     this.log("Action recorded", {
       playerActions: this.playerActions,
       ledgerCountdown: this.ledgerCountdown,
     });
+  }
+
+  lockLedger() {
+    if (this.isLedgerLocked) return;
+    this.isLedgerLocked = true;
+    this.ledgerTimeRemaining = 0;
+    this.log("Ledger locked", { level: this.selectedLevel });
   }
 
   markVictory() {
@@ -1183,7 +1196,11 @@ class Game {
       }
     }
 
-    if (this.screens.is(SCREENS.GAMEPLAY) && this.abacus) {
+    if (
+      this.screens.is(SCREENS.GAMEPLAY) &&
+      !this.state.isLedgerLocked &&
+      this.abacus
+    ) {
       this.abacus.handlePointerDown(pos.x, pos.y);
     }
   }
@@ -1213,8 +1230,12 @@ class Game {
       return;
     }
 
-    // Keyboard bead selection and sliding during active gameplay
-    if (screen === SCREENS.GAMEPLAY && this.abacus) {
+    // Keyboard bead selection and sliding during active gameplay (unless locked)
+    if (
+      screen === SCREENS.GAMEPLAY &&
+      !this.state.isLedgerLocked &&
+      this.abacus
+    ) {
       const step = 28;
       if (event.code === "ArrowUp" || event.code === "KeyW") {
         event.preventDefault();
@@ -1267,6 +1288,20 @@ class Game {
       this.updateBackground(dt);
       if (this.abacus) {
         this.abacus.update(dt);
+      }
+    }
+
+    // Ledger lock countdown runs ONLY during active gameplay
+    if (this.screens.is(SCREENS.GAMEPLAY) && !this.state.isLedgerLocked) {
+      this.state.ledgerTimeRemaining = Math.max(
+        0,
+        this.state.ledgerTimeRemaining - dt
+      );
+
+      if (this.state.ledgerTimeRemaining <= 0) {
+        this.state.lockLedger();
+        const allBalanced = this.abacus && this.abacus.areAllColumnsBalanced();
+        this.setScreen(allBalanced ? SCREENS.VICTORY : SCREENS.GAME_OVER);
       }
     }
   }
@@ -1713,7 +1748,7 @@ class Game {
       const y = startY + row * (btnH + gap);
 
       this.drawButton(ctx, x, y, btnW, btnH, `Level ${level}`, () => {
-        this.state.selectedLevel = level;
+        this.state.initLevel(level, this.abacus);
         this.setScreen(SCREENS.GAMEPLAY);
       });
     }
@@ -1725,6 +1760,12 @@ class Game {
 
   renderGameplayHUD(ctx) {
     const w = this.logicalWidth;
+    const t = Math.max(0, Math.ceil(this.state.ledgerTimeRemaining));
+    const mins = Math.floor(t / 60);
+    const secs = String(t % 60).padStart(2, "0");
+    const isLowTime =
+      t <= 15 || this.state.ledgerTimeRemaining <= this.state.ledgerTimeMax * 0.25;
+    const pulse = isLowTime ? 0.55 + 0.45 * Math.sin(this.elapsedTime * 8) : 1;
 
     ctx.save();
     ctx.fillStyle = GAME_CONFIG.colors.textPrimary;
@@ -1733,7 +1774,20 @@ class Game {
     ctx.textBaseline = "middle";
     ctx.fillText(`Level ${this.state.selectedLevel}`, 36, 44);
     ctx.fillStyle = GAME_CONFIG.colors.accentBrass;
-    ctx.fillText(`Score: ${this.state.score}`, 150, 44);
+    ctx.fillText(`Score: ${this.state.score}`, 140, 44);
+
+    // Ledger Lock Countdown timer
+    ctx.fillStyle = this.state.isLedgerLocked
+      ? "#eb6e5f"
+      : isLowTime
+      ? `rgba(235, 110, 95, ${pulse})`
+      : GAME_CONFIG.colors.accentRain;
+    ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(
+      this.state.isLedgerLocked ? "LOCKED" : `Ledger: ${mins}:${secs}`,
+      280,
+      44
+    );
     ctx.restore();
 
     // Top-right HUD controls
