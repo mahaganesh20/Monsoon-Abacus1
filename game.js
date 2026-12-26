@@ -104,6 +104,146 @@ class ScreenManager {
 }
 
 /* ==========================================================================
+   Procedural Web Audio Sound System (Zero External Assets)
+   ========================================================================== */
+
+class SoundManager {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.rainSource = null;
+    this.volume = 0.45;
+    this.isMuted = false;
+    this.isUnlocked = false;
+    this.lastWarningTime = 0;
+  }
+
+  unlock() {
+    if (this.isUnlocked) {
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.isMuted ? 0 : this.volume;
+      this.masterGain.connect(this.ctx.destination);
+      this.isUnlocked = true;
+      this.startRainAmbience();
+    } catch (_) {
+      // Audio unavailable
+    }
+  }
+
+  setVolume(val) {
+    this.volume = Math.min(1, Math.max(0, val));
+    if (this.masterGain && !this.isMuted) {
+      this.masterGain.gain.value = this.volume;
+    }
+  }
+
+  toggleMute() {
+    this.isMuted = !this.isMuted;
+    if (this.masterGain) {
+      this.masterGain.gain.value = this.isMuted ? 0 : this.volume;
+    }
+    return this.isMuted;
+  }
+
+  startRainAmbience() {
+    if (!this.ctx || this.rainSource) return;
+    const bufferSize = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.12;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 650;
+
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.22;
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start();
+    this.rainSource = noise;
+  }
+
+  playTone(freq, duration, type = "sine", volume = 0.18, slideTo = null) {
+    if (!this.isUnlocked || this.isMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo !== null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + duration);
+    }
+
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  playBeadSlide() {
+    this.playTone(320, 0.07, "triangle", 0.16, 180);
+  }
+
+  playTargetComplete() {
+    this.playTone(523.25, 0.18, "sine", 0.18);
+    setTimeout(() => this.playTone(659.25, 0.22, "sine", 0.16), 80);
+  }
+
+  playGravityRotate() {
+    this.playTone(220, 0.32, "sine", 0.2, 110);
+  }
+
+  playWarning() {
+    const now = performance.now();
+    // Rate-limit warning sound so it never spams during continuous frames
+    if (now - this.lastWarningTime < 2200) return;
+    this.lastWarningTime = now;
+    this.playTone(440, 0.14, "square", 0.06, 390);
+  }
+
+  playOverflow() {
+    this.playTone(150, 0.55, "sawtooth", 0.14, 65);
+  }
+
+  playVictory() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, i) => {
+      setTimeout(() => this.playTone(n, 0.26, "sine", 0.18), i * 95);
+    });
+  }
+
+  playFailure() {
+    const notes = [329.63, 277.18, 220.0];
+    notes.forEach((n, i) => {
+      setTimeout(() => this.playTone(n, 0.28, "triangle", 0.16), i * 120);
+    });
+  }
+}
+
+/* ==========================================================================
    Bead Class (Individual Counter)
    ========================================================================== */
 
@@ -1108,16 +1248,23 @@ class Game {
     // ----------------------------------------------------------------------
     // Screen & Centralized Game State
     // ----------------------------------------------------------------------
+    this.audio = new SoundManager();
     this.screens = new ScreenManager(SCREENS.LOADING);
     this.state = new GameState();
 
-    // Sync GameState flags whenever the active screen changes
+    // Sync GameState flags & audio cues whenever the active screen changes
     this.screens.onChange((nextScreen) => {
       this.state.setPaused(nextScreen === SCREENS.PAUSE);
       if (nextScreen === SCREENS.VICTORY) {
         this.state.markVictory();
+        this.audio.playVictory();
       } else if (nextScreen === SCREENS.GAME_OVER) {
         this.state.markFailure();
+        if (this.state.isOverflowing) {
+          this.audio.playOverflow();
+        } else {
+          this.audio.playFailure();
+        }
       } else if (nextScreen === SCREENS.GAMEPLAY && (this.state.isVictory || this.state.isFailure)) {
         this.state.resetLevel(this.abacus);
       }
@@ -1399,6 +1546,7 @@ class Game {
   }
 
   handlePointerDown(event) {
+    this.audio.unlock();
     const pos = this.toLogicalCoords(event.clientX, event.clientY);
     this.input.pointerX = pos.x;
     this.input.pointerY = pos.y;
@@ -1426,15 +1574,18 @@ class Game {
     if (this.abacus) {
       const released = this.abacus.handlePointerUp();
       if (released) {
+        this.audio.playBeadSlide();
         const prevDir = this.state.gravityDirection;
         this.state.syncBeadsFromAbacus(this.abacus);
         this.state.recordAction();
         if (this.state.gravityDirection !== prevDir) {
           this.abacus.applyGravity(this.state.gravityDirection);
           this.state.syncBeadsFromAbacus(this.abacus);
+          this.audio.playGravityRotate();
           this.spawnParticles(this.logicalWidth / 2, this.logicalHeight / 2, "#ffe082", 16);
         } else if (this.abacus.getColumnStatus(released.columnIndex) === "balanced") {
           const cx = this.abacus.getColumnX(released.columnIndex);
+          this.audio.playTargetComplete();
           this.spawnParticles(cx, this.abacus.y - 24, "#6ee0a0", 12);
         }
       }
@@ -2196,8 +2347,20 @@ class Game {
       ctx.restore();
     }
 
-    // Top-right HUD controls
-    this.drawButton(ctx, w - 156, 20, 120, 42, "Pause", () => {
+    // Top-right HUD controls (Mute toggle + Pause)
+    this.drawButton(
+      ctx,
+      w - 224,
+      16,
+      58,
+      42,
+      this.audio.isMuted ? "🔇" : "🔊",
+      () => {
+        this.audio.unlock();
+        this.audio.toggleMute();
+      }
+    );
+    this.drawButton(ctx, w - 156, 16, 120, 42, "Pause", () => {
       this.setScreen(SCREENS.PAUSE);
     });
 
