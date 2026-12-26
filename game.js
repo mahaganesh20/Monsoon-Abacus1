@@ -2045,18 +2045,39 @@ class Game {
       t <= 15 || this.state.ledgerTimeRemaining <= this.state.ledgerTimeMax * 0.25;
     const pulse = isLowTime ? 0.55 + 0.45 * Math.sin(this.elapsedTime * 8) : 1;
 
+    // Polished top HUD backdrop strip (keeps all metrics crisp without obstructing the board)
     ctx.save();
-    ctx.fillStyle = GAME_CONFIG.colors.textPrimary;
-    ctx.font = '600 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = "rgba(8, 19, 25, 0.72)";
+    ctx.fillRect(0, 0, w, 74);
+    ctx.strokeStyle = "rgba(110, 198, 217, 0.22)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 74);
+    ctx.lineTo(w, 74);
+    ctx.stroke();
+
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(`Level ${this.state.selectedLevel}`, 36, 44);
+
+    // Level & Score
+    ctx.fillStyle = GAME_CONFIG.colors.textPrimary;
+    ctx.font = '700 17px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`LVL ${this.state.selectedLevel}`, 24, 28);
+    ctx.fillStyle = "rgba(143, 169, 179, 0.9)";
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`SCORE ${this.state.score}`, 24, 52);
+
+    // Balanced objectives & Action count
     ctx.fillStyle = GAME_CONFIG.colors.accentBrass;
+    ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(
-      `Balanced: ${this.state.completedObjectives}/${this.state.totalObjectives}`,
-      140,
-      44
+      `BAL ${this.state.completedObjectives}/${this.state.totalObjectives}`,
+      128,
+      28
     );
+    ctx.fillStyle = "rgba(232, 241, 242, 0.78)";
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`ACT ${this.state.playerActions}`, 128, 52);
 
     // Ledger Lock Countdown timer
     ctx.fillStyle = this.state.isLedgerLocked
@@ -2064,20 +2085,20 @@ class Game {
       : isLowTime
       ? `rgba(235, 110, 95, ${pulse})`
       : GAME_CONFIG.colors.accentRain;
-    ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = '700 19px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(
-      this.state.isLedgerLocked ? "LOCKED" : `Ledger: ${mins}:${secs}`,
-      305,
-      44
+      this.state.isLedgerLocked ? "LOCKED" : `LEDGER ${mins}:${secs}`,
+      238,
+      38
     );
 
     // Water pressure gauge
     const pressure = Math.round(this.state.waterPressure);
     const isWarning = pressure >= GAME_CONFIG.water.warningThreshold;
     const isSafe = pressure < GAME_CONFIG.water.safeThreshold;
-    const barX = 480;
-    const barY = 34;
-    const barW = 180;
+    const barX = 432;
+    const barY = 29;
+    const barW = 160;
     const barH = 18;
     const pressurePulse = isWarning ? 0.65 + 0.35 * Math.sin(this.elapsedTime * 8) : 1;
 
