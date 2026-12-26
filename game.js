@@ -784,12 +784,12 @@ const GRAVITY_SYMBOLS = Object.freeze({
 });
 
 const LEVEL_PRESETS = Object.freeze({
-  1: { targets: [6, 8, 4, 9, 5], ledgerCountdown: 10, ledgerTimeSeconds: 90, gravityDirection: "down", gravityRotationEnabled: false, gravityActionsPerRotation: 5, totalObjectives: 5 },
-  2: { targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 80, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
-  3: { targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, ledgerTimeSeconds: 70, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
-  4: { targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, ledgerTimeSeconds: 65, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
-  5: { targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, ledgerTimeSeconds: 60, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
-  6: { targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, ledgerTimeSeconds: 50, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  1: { name: "Calm Hillside Sluices", targets: [6, 5, 4, 3, 5], ledgerCountdown: 12, ledgerTimeSeconds: 120, waterFillMultiplier: 0.6, gravityDirection: "down", gravityRotationEnabled: false, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  2: { name: "Monsoon Gravity Shift", targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 80, waterFillMultiplier: 1.0, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  3: { name: "Upper Ridge Channels", targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, ledgerTimeSeconds: 70, waterFillMultiplier: 1.15, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  4: { name: "Floodgate Surge", targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, ledgerTimeSeconds: 65, waterFillMultiplier: 1.25, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  5: { name: "Terrace Cascade", targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, ledgerTimeSeconds: 60, waterFillMultiplier: 1.35, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  6: { name: "Cloudburst Ledger", targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, ledgerTimeSeconds: 50, waterFillMultiplier: 1.5, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
 });
 
 class GameState {
@@ -1459,21 +1459,32 @@ class Game {
       );
 
       // Accumulate runoff pressure faster when more columns remain unbalanced
-      const unbalancedCols = this.abacus
-        ? this.abacus.columns - this.abacus.getBalancedCount()
-        : 0;
+      const preset = LEVEL_PRESETS[this.state.selectedLevel] || LEVEL_PRESETS[1];
+      const balancedCols = this.abacus ? this.abacus.getBalancedCount() : 0;
+      const totalCols = this.abacus ? this.abacus.columns : 5;
+      this.state.completedObjectives = balancedCols;
+      const unbalancedCols = totalCols - balancedCols;
+      const fillMult = preset.waterFillMultiplier || 1;
       const fillRate =
-        GAME_CONFIG.water.baseFillRate +
-        unbalancedCols * GAME_CONFIG.water.unbalancedRate;
+        (GAME_CONFIG.water.baseFillRate +
+          unbalancedCols * GAME_CONFIG.water.unbalancedRate) *
+        fillMult;
       this.state.addWaterPressure(fillRate * dt);
 
-      if (this.state.isOverflowing) {
+      if (this.abacus && this.abacus.areAllColumnsBalanced()) {
+        // Award completion score and transition immediately to Victory
+        const timeBonus = Math.round(this.state.ledgerTimeRemaining * 5);
+        const pressureBonus = Math.round(
+          (GAME_CONFIG.water.overflowThreshold - this.state.waterPressure) * 3
+        );
+        this.state.score = 500 + timeBonus + pressureBonus;
+        this.setScreen(SCREENS.VICTORY);
+      } else if (this.state.isOverflowing) {
         this.state.lockLedger();
         this.setScreen(SCREENS.GAME_OVER);
       } else if (this.state.ledgerTimeRemaining <= 0) {
         this.state.lockLedger();
-        const allBalanced = this.abacus && this.abacus.areAllColumnsBalanced();
-        this.setScreen(allBalanced ? SCREENS.VICTORY : SCREENS.GAME_OVER);
+        this.setScreen(SCREENS.GAME_OVER);
       }
     }
   }
@@ -1957,7 +1968,11 @@ class Game {
     ctx.textBaseline = "middle";
     ctx.fillText(`Level ${this.state.selectedLevel}`, 36, 44);
     ctx.fillStyle = GAME_CONFIG.colors.accentBrass;
-    ctx.fillText(`Score: ${this.state.score}`, 140, 44);
+    ctx.fillText(
+      `Balanced: ${this.state.completedObjectives}/${this.state.totalObjectives}`,
+      140,
+      44
+    );
 
     // Ledger Lock Countdown timer
     ctx.fillStyle = this.state.isLedgerLocked
@@ -1968,7 +1983,7 @@ class Game {
     ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(
       this.state.isLedgerLocked ? "LOCKED" : `Ledger: ${mins}:${secs}`,
-      280,
+      305,
       44
     );
 
