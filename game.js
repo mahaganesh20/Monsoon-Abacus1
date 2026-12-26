@@ -17,6 +17,14 @@ const GAME_CONFIG = Object.freeze({
   maxDeltaTime: 0.05, // Clamp dt to 50ms to prevent simulation spikes
   loadingDurationMs: 600,
   raindropCount: 72,
+  water: {
+    safeThreshold: 60,
+    warningThreshold: 75,
+    overflowThreshold: 100,
+    baseFillRate: 1.4,       // passive pressure / sec during gameplay
+    unbalancedRate: 0.65,    // extra pressure / sec per unbalanced column
+    actionSpike: 4,          // pressure added on an action when columns are unbalanced
+  },
   colors: {
     skyTop: "#1f3c4a",
     skyMid: "#39616e",
@@ -823,8 +831,19 @@ class GameState {
   }
 
   setWaterPressure(pressure) {
-    this.waterPressure = GameState.clamp(pressure, 0, 100);
-    this.isOverflowing = this.waterPressure >= 100;
+    this.waterPressure = GameState.clamp(pressure, 0, GAME_CONFIG.water.overflowThreshold);
+    this.isOverflowing = this.waterPressure >= GAME_CONFIG.water.overflowThreshold;
+  }
+
+  addWaterPressure(amount) {
+    const prev = this.waterPressure;
+    this.setWaterPressure(prev + amount);
+    if (prev < GAME_CONFIG.water.warningThreshold && this.waterPressure >= GAME_CONFIG.water.warningThreshold) {
+      this.log("Water pressure warning", { waterPressure: Math.round(this.waterPressure) });
+    }
+    if (this.isOverflowing) {
+      this.log("Irrigation channel overflow!", { level: this.selectedLevel });
+    }
   }
 
   recordAction() {
@@ -1291,14 +1310,26 @@ class Game {
       }
     }
 
-    // Ledger lock countdown runs ONLY during active gameplay
+    // Ledger lock countdown & monsoon water pressure accumulation run ONLY during active gameplay
     if (this.screens.is(SCREENS.GAMEPLAY) && !this.state.isLedgerLocked) {
       this.state.ledgerTimeRemaining = Math.max(
         0,
         this.state.ledgerTimeRemaining - dt
       );
 
-      if (this.state.ledgerTimeRemaining <= 0) {
+      // Accumulate runoff pressure faster when more columns remain unbalanced
+      const unbalancedCols = this.abacus
+        ? this.abacus.columns - this.abacus.getBalancedCount()
+        : 0;
+      const fillRate =
+        GAME_CONFIG.water.baseFillRate +
+        unbalancedCols * GAME_CONFIG.water.unbalancedRate;
+      this.state.addWaterPressure(fillRate * dt);
+
+      if (this.state.isOverflowing) {
+        this.state.lockLedger();
+        this.setScreen(SCREENS.GAME_OVER);
+      } else if (this.state.ledgerTimeRemaining <= 0) {
         this.state.lockLedger();
         const allBalanced = this.abacus && this.abacus.areAllColumnsBalanced();
         this.setScreen(allBalanced ? SCREENS.VICTORY : SCREENS.GAME_OVER);
@@ -1503,13 +1534,24 @@ class Game {
       ctx.fillStyle = "#2f2a24";
       ctx.fillRect(ch.x - 5, ch.y, ch.w + 10, ch.h);
 
-      // Flowing channel water base
+      // Animated water pressure level inside the channel
+      const pressureRatio = this.state.waterPressure / GAME_CONFIG.water.overflowThreshold;
+      const isWarning = this.state.waterPressure >= GAME_CONFIG.water.warningThreshold;
+
+      // Flowing channel water base (shifts brighter/urgent as pressure rises)
       const waterGrad = ctx.createLinearGradient(ch.x, 0, ch.x + ch.w, 0);
-      waterGrad.addColorStop(0, "#2f6e7c");
-      waterGrad.addColorStop(0.5, "#67bacb");
-      waterGrad.addColorStop(1, "#2f6e7c");
+      waterGrad.addColorStop(0, isWarning ? "#2e7e8f" : "#2f6e7c");
+      waterGrad.addColorStop(0.5, isWarning ? "#9de4f2" : "#67bacb");
+      waterGrad.addColorStop(1, isWarning ? "#2e7e8f" : "#2f6e7c");
       ctx.fillStyle = waterGrad;
-      ctx.fillRect(ch.x, ch.y, ch.w, ch.h);
+      ctx.fillRect(ch.x - pressureRatio * 3, ch.y, ch.w + pressureRatio * 6, ch.h);
+
+      // Rising sheen near channel top rim
+      const riseH = Math.max(6, ch.h * pressureRatio);
+      ctx.fillStyle = isWarning
+        ? `rgba(235, 110, 95, ${0.14 + 0.1 * Math.sin(this.elapsedTime * 7)})`
+        : "rgba(180, 238, 248, 0.16)";
+      ctx.fillRect(ch.x, ch.y + ch.h - riseH, ch.w, riseH);
 
       // Animated flowing streaks
       ctx.save();
@@ -1788,6 +1830,38 @@ class Game {
       280,
       44
     );
+
+    // Water pressure gauge
+    const pressure = Math.round(this.state.waterPressure);
+    const isWarning = pressure >= GAME_CONFIG.water.warningThreshold;
+    const isSafe = pressure < GAME_CONFIG.water.safeThreshold;
+    const barX = 480;
+    const barY = 34;
+    const barW = 180;
+    const barH = 18;
+    const pressurePulse = isWarning ? 0.65 + 0.35 * Math.sin(this.elapsedTime * 8) : 1;
+
+    ctx.fillStyle = "rgba(11, 24, 31, 0.85)";
+    ctx.strokeStyle = isWarning ? `rgba(235, 110, 95, ${pressurePulse})` : "rgba(110, 198, 217, 0.45)";
+    ctx.lineWidth = 1.75;
+    this.roundRect(ctx, barX, barY, barW, barH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    const fillW = Math.max(0, (barW - 4) * (pressure / GAME_CONFIG.water.overflowThreshold));
+    ctx.fillStyle = isSafe
+      ? "#4aaec4"
+      : isWarning
+      ? "#eb6e5f"
+      : "#e0b04e";
+    if (fillW > 0) {
+      this.roundRect(ctx, barX + 2, barY + 2, fillW, barH - 4, 4);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = isWarning ? "#ffada3" : GAME_CONFIG.colors.textPrimary;
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`Runoff ${pressure}%`, barX + barW + 12, 44);
     ctx.restore();
 
     // Top-right HUD controls
