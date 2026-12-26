@@ -620,6 +620,28 @@ class Abacus {
       ctx.stroke();
     }
 
+    // Subtle split-lane divider for Level 2+ complex sluice boards
+    if (this.isSplitLane) {
+      const splitX = (this.getColumnX(1) + this.getColumnX(2)) / 2;
+      ctx.fillStyle = "rgba(110, 198, 217, 0.14)";
+      ctx.fillRect(splitX - 6, y + 10, 12, height - 20);
+      ctx.strokeStyle = "rgba(110, 198, 217, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(splitX, y + 10);
+      ctx.lineTo(splitX, y + height - 10);
+      ctx.stroke();
+
+      // Lane headers
+      const laneACenter = (this.getColumnX(0) + this.getColumnX(1)) / 2;
+      const laneBCenter = (this.getColumnX(2) + this.getColumnX(4)) / 2;
+      ctx.fillStyle = "rgba(110, 198, 217, 0.9)";
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = "center";
+      ctx.fillText("LANE A", laneACenter, y - 58);
+      ctx.fillText("LANE B", laneBCenter, y - 58);
+    }
+
     // Vertical brass-and-wood column rods + target indicators & status highlights
     for (let col = 0; col < this.columns; col++) {
       const cx = this.getColumnX(col);
@@ -1557,11 +1579,12 @@ class Game {
     const h = this.logicalHeight;
     const c = GAME_CONFIG.colors;
 
-    // Overcast monsoon sky gradient
+    // Overcast monsoon sky gradient (deeper & stormier on Level 2+)
+    const isStormy = this.state && this.state.selectedLevel >= 2;
     const sky = ctx.createLinearGradient(0, 0, 0, 360);
-    sky.addColorStop(0, c.skyTop);
-    sky.addColorStop(0.58, c.skyMid);
-    sky.addColorStop(1, c.skyBottom);
+    sky.addColorStop(0, isStormy ? "#12232c" : c.skyTop);
+    sky.addColorStop(0.58, isStormy ? "#25404d" : c.skyMid);
+    sky.addColorStop(1, isStormy ? "#49666b" : c.skyBottom);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
@@ -1816,14 +1839,20 @@ class Game {
   }
 
   renderRainAndMist(ctx) {
-    // Diagonal monsoon rain streaks
+    // Diagonal monsoon rain streaks (heavier on Level 2+)
+    const isStormy = this.state && this.state.selectedLevel >= 2;
     ctx.save();
-    ctx.strokeStyle = GAME_CONFIG.colors.rain;
-    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = isStormy ? "rgba(215, 240, 248, 0.36)" : GAME_CONFIG.colors.rain;
+    ctx.lineWidth = isStormy ? 1.65 : 1.25;
     ctx.beginPath();
     for (const drop of this.raindrops) {
       ctx.moveTo(drop.x, drop.y);
-      ctx.lineTo(drop.x - drop.length * 0.22, drop.y + drop.length);
+      ctx.lineTo(drop.x - drop.length * 0.28, drop.y + drop.length);
+      if (isStormy) {
+        // Extra parallel storm streak
+        ctx.moveTo(drop.x + 18, drop.y - 12);
+        ctx.lineTo(drop.x + 18 - drop.length * 0.3, drop.y + drop.length - 12);
+      }
     }
     ctx.stroke();
     ctx.restore();
@@ -1844,6 +1873,7 @@ class Game {
     }
 
     if (this.abacus) {
+      this.abacus.isSplitLane = this.state.selectedLevel >= 2;
       this.abacus.draw(ctx);
     }
   }
