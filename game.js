@@ -698,13 +698,21 @@ class Abacus {
    Centralized Game State & Level Data
    ========================================================================== */
 
+const GRAVITY_DIRECTIONS = Object.freeze(["down", "left", "up", "right"]);
+const GRAVITY_SYMBOLS = Object.freeze({
+  down: "↓",
+  left: "←",
+  up: "↑",
+  right: "→",
+});
+
 const LEVEL_PRESETS = Object.freeze({
-  1: { targets: [6, 8, 4, 9, 5], ledgerCountdown: 10, ledgerTimeSeconds: 90, gravityDirection: "down", totalObjectives: 5 },
-  2: { targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 80, gravityDirection: "down", totalObjectives: 5 },
-  3: { targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, ledgerTimeSeconds: 70, gravityDirection: "up", totalObjectives: 5 },
-  4: { targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, ledgerTimeSeconds: 65, gravityDirection: "up", totalObjectives: 5 },
-  5: { targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, ledgerTimeSeconds: 60, gravityDirection: "down", totalObjectives: 5 },
-  6: { targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, ledgerTimeSeconds: 50, gravityDirection: "up", totalObjectives: 5 },
+  1: { targets: [6, 8, 4, 9, 5], ledgerCountdown: 10, ledgerTimeSeconds: 90, gravityDirection: "down", gravityRotationEnabled: false, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  2: { targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, ledgerTimeSeconds: 80, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  3: { targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, ledgerTimeSeconds: 70, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  4: { targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, ledgerTimeSeconds: 65, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  5: { targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, ledgerTimeSeconds: 60, gravityDirection: "down", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
+  6: { targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, ledgerTimeSeconds: 50, gravityDirection: "up", gravityRotationEnabled: true, gravityActionsPerRotation: 5, totalObjectives: 5 },
 });
 
 class GameState {
@@ -728,7 +736,11 @@ class GameState {
     this.isLedgerLocked = false;
 
     // Physics / environment state
-    this.gravityDirection = "down"; // "down" | "up"
+    this.gravityDirection = "down"; // "down" | "left" | "up" | "right"
+    this.gravityRotationEnabled = false;
+    this.gravityActionsPerRotation = 5;
+    this.gravityActionCounter = 0;
+    this.gravityFlashTimer = 0;
     this.waterPressure = 0; // 0..100
     this.isOverflowing = false;
 
@@ -774,6 +786,10 @@ class GameState {
     this.ledgerTimeRemaining = preset.ledgerTimeSeconds;
     this.isLedgerLocked = false;
     this.gravityDirection = preset.gravityDirection;
+    this.gravityRotationEnabled = Boolean(preset.gravityRotationEnabled);
+    this.gravityActionsPerRotation = preset.gravityActionsPerRotation || 5;
+    this.gravityActionCounter = 0;
+    this.gravityFlashTimer = 0;
     this.waterPressure = 0;
     this.isOverflowing = false;
     this.targetColumnSums = [...preset.targets];
@@ -846,13 +862,35 @@ class GameState {
     }
   }
 
+  rotateGravityClockwise() {
+    const idx = GRAVITY_DIRECTIONS.indexOf(this.gravityDirection);
+    const nextIdx = (idx + 1) % GRAVITY_DIRECTIONS.length;
+    this.gravityDirection = GRAVITY_DIRECTIONS[nextIdx];
+    this.gravityFlashTimer = 0.6;
+    this.log("Gravity rotated clockwise", {
+      direction: this.gravityDirection,
+      symbol: GRAVITY_SYMBOLS[this.gravityDirection],
+    });
+  }
+
   recordAction() {
     if (this.isVictory || this.isFailure || this.isPaused || this.isLedgerLocked) return;
     this.playerActions += 1;
     this.ledgerCountdown = Math.max(0, this.ledgerCountdown - 1);
+
+    if (this.gravityRotationEnabled) {
+      this.gravityActionCounter += 1;
+      if (this.gravityActionCounter >= this.gravityActionsPerRotation) {
+        this.gravityActionCounter = 0;
+        this.rotateGravityClockwise();
+      }
+    }
+
     this.log("Action recorded", {
       playerActions: this.playerActions,
       ledgerCountdown: this.ledgerCountdown,
+      gravityDirection: this.gravityDirection,
+      gravityCounter: `${this.gravityActionCounter}/${this.gravityActionsPerRotation}`,
     });
   }
 
@@ -1300,6 +1338,11 @@ class Game {
       this.fps = Math.round(this.frameCount / this.fpsTimer);
       this.frameCount = 0;
       this.fpsTimer = 0;
+    }
+
+    // Decay gravity rotation flash transition
+    if (this.state.gravityFlashTimer > 0) {
+      this.state.gravityFlashTimer = Math.max(0, this.state.gravityFlashTimer - dt);
     }
 
     // Pause rain animation while on the Pause screen
@@ -1862,7 +1905,27 @@ class Game {
     ctx.fillStyle = isWarning ? "#ffada3" : GAME_CONFIG.colors.textPrimary;
     ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(`Runoff ${pressure}%`, barX + barW + 12, 44);
+
+    // Gravity direction & rotation counter badge
+    const gDir = this.state.gravityDirection;
+    const gSym = GRAVITY_SYMBOLS[gDir] || "↓";
+    const gFlash = this.state.gravityFlashTimer > 0;
+    const gLabel = this.state.gravityRotationEnabled
+      ? `G:${gSym} ${gDir.toUpperCase()} (${this.state.gravityActionCounter}/${this.state.gravityActionsPerRotation})`
+      : `G:${gSym} FIXED`;
+    ctx.fillStyle = gFlash ? "#ffe082" : "rgba(232, 241, 242, 0.85)";
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(gLabel, 750, 44);
     ctx.restore();
+
+    // Brief golden border flash when gravity rotates
+    if (gFlash) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 224, 130, ${this.state.gravityFlashTimer * 1.1})`;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, this.logicalWidth - 8, this.logicalHeight - 8);
+      ctx.restore();
+    }
 
     // Top-right HUD controls
     this.drawButton(ctx, w - 156, 20, 120, 42, "Pause", () => {
