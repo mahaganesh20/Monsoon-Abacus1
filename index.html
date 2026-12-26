@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monsoon Abacus</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="game-container">
+    <!-- Loading Screen -->
+    <div id="loading-screen" class="overlay" aria-live="polite">
+      <div class="loading-content">
+        <h1 class="game-title">Monsoon Abacus</h1>
+        <p class="loading-subtitle">Preparing the veranda...</p>
+        <div class="loading-bar-track">
+          <div id="loading-bar-fill" class="loading-bar-fill"></div>
+        </div>
+        <span id="loading-status" class="loading-status">Initializing...</span>
+      </div>
+    </div>
+
+    <!-- Main Game Canvas -->
+    <canvas id="game-canvas" aria-label="Monsoon Abacus Game Canvas"></canvas>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
