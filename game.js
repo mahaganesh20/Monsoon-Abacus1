@@ -357,16 +357,47 @@ class Abacus {
     this.recalculateColumnTotals();
   }
 
-  recalculateColumnTotals() {
-    this.columnTotals.fill(0);
+  /**
+   * Calculate the authoritative sum for a single column using targetY
+   * so mid-animation positions never cause inaccurate totals.
+   */
+  calculateColumnSum(colIndex) {
+    let sum = 0;
     for (const bead of this.beads) {
-      // A bead counts toward its column when slid closer to the center divider
+      if (bead.columnIndex !== colIndex) continue;
       const mid = (bead.minY + bead.maxY) / 2;
       const isActive = bead.isHeaven ? bead.targetY >= mid : bead.targetY <= mid;
       if (isActive) {
-        this.columnTotals[bead.columnIndex] += bead.value;
+        sum += bead.value;
       }
     }
+    return sum;
+  }
+
+  recalculateColumnTotals() {
+    for (let col = 0; col < this.columns; col++) {
+      this.columnTotals[col] = this.calculateColumnSum(col);
+    }
+  }
+
+  getColumnStatus(colIndex) {
+    const sum = this.columnTotals[colIndex];
+    const target = this.columnTargets[colIndex];
+    if (sum === target) return "balanced";
+    if (sum > target) return "over";
+    return "incomplete";
+  }
+
+  getBalancedCount() {
+    let count = 0;
+    for (let col = 0; col < this.columns; col++) {
+      if (this.getColumnStatus(col) === "balanced") count += 1;
+    }
+    return count;
+  }
+
+  areAllColumnsBalanced() {
+    return this.getBalancedCount() === this.columns;
   }
 
   update(dt) {
@@ -487,40 +518,65 @@ class Abacus {
       ctx.stroke();
     }
 
-    // Vertical brass-and-wood column rods + target indicators
+    // Vertical brass-and-wood column rods + target indicators & status highlights
     for (let col = 0; col < this.columns; col++) {
       const cx = this.getColumnX(col);
+      const status = this.getColumnStatus(col);
+      const sum = this.columnTotals[col];
+      const target = this.columnTargets[col];
+
+      const statusColor =
+        status === "balanced"
+          ? "#6ee0a0"
+          : status === "over"
+          ? "#eb6e5f"
+          : "#f2d68a";
+      const badgeBorder =
+        status === "balanced"
+          ? "rgba(110, 224, 160, 0.9)"
+          : status === "over"
+          ? "rgba(235, 110, 95, 0.9)"
+          : "rgba(212, 168, 83, 0.72)";
+
+      // Subtle vertical column status tint behind the rod
+      if (status === "balanced" || status === "over") {
+        ctx.fillStyle =
+          status === "balanced"
+            ? "rgba(110, 224, 160, 0.1)"
+            : "rgba(235, 110, 95, 0.1)";
+        ctx.fillRect(cx - 28, y + 12, 56, height - 24);
+      }
 
       // Column target badge above the frame
-      const badgeW = 54;
+      const badgeW = 62;
       const badgeH = 30;
       const badgeX = cx - badgeW / 2;
       const badgeY = y - 42;
-      ctx.fillStyle = "rgba(16, 36, 44, 0.92)";
-      ctx.strokeStyle = "rgba(212, 168, 83, 0.72)";
-      ctx.lineWidth = 1.75;
+      ctx.fillStyle = "rgba(16, 36, 44, 0.94)";
+      ctx.strokeStyle = badgeBorder;
+      ctx.lineWidth = status === "balanced" ? 2.5 : 1.75;
       this.roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 8);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "#f2d68a";
+      ctx.fillStyle = statusColor;
       ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`T:${this.columnTargets[col]}`, cx, badgeY + badgeH / 2 + 1);
+      ctx.fillText(`T:${target}`, cx, badgeY + badgeH / 2 + 1);
 
       // Vertical rod track
       const rodGrad = ctx.createLinearGradient(cx - 4, 0, cx + 4, 0);
       rodGrad.addColorStop(0, "#4a3822");
-      rodGrad.addColorStop(0.5, "#b99457");
+      rodGrad.addColorStop(0.5, status === "balanced" ? "#7ee0a8" : "#b99457");
       rodGrad.addColorStop(1, "#3b2c1a");
       ctx.fillStyle = rodGrad;
       ctx.fillRect(cx - 4, y + 14, 8, height - 28);
 
-      // Current column total below the frame
-      ctx.fillStyle = "rgba(232, 241, 242, 0.78)";
-      ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`${this.columnTotals[col]}`, cx, y + height + 18);
+      // Current column sum / target readout below the frame
+      ctx.fillStyle = statusColor;
+      ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(`${sum}/${target}`, cx, y + height + 18);
     }
 
     // Horizontal wooden divider rail (separating Heaven and Earth decks)
