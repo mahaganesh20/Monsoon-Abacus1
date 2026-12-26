@@ -466,6 +466,172 @@ class Abacus {
 }
 
 /* ==========================================================================
+   Centralized Game State & Level Data
+   ========================================================================== */
+
+const LEVEL_PRESETS = Object.freeze({
+  1: { targets: [6, 8, 4, 9, 5], ledgerCountdown: 10, gravityDirection: "down", totalObjectives: 5 },
+  2: { targets: [7, 5, 9, 6, 8], ledgerCountdown: 9, gravityDirection: "down", totalObjectives: 5 },
+  3: { targets: [5, 9, 7, 8, 6], ledgerCountdown: 8, gravityDirection: "up", totalObjectives: 5 },
+  4: { targets: [8, 6, 9, 7, 5], ledgerCountdown: 8, gravityDirection: "up", totalObjectives: 5 },
+  5: { targets: [9, 7, 8, 6, 9], ledgerCountdown: 7, gravityDirection: "down", totalObjectives: 5 },
+  6: { targets: [8, 9, 7, 9, 8], ledgerCountdown: 6, gravityDirection: "up", totalObjectives: 5 },
+});
+
+class GameState {
+  constructor() {
+    this.isRunning = false;
+    this.loadingProgress = 0;
+
+    // Level & progression
+    this.selectedLevel = 1;
+    this.levelsUnlocked = Object.keys(LEVEL_PRESETS).length;
+    this.score = 0;
+    this.combo = 0;
+    this.completedObjectives = 0;
+    this.totalObjectives = 5;
+
+    // Actions & ledger
+    this.playerActions = 0;
+    this.ledgerCountdown = 10;
+
+    // Physics / environment state
+    this.gravityDirection = "down"; // "down" | "up"
+    this.waterPressure = 0; // 0..100
+    this.isOverflowing = false;
+
+    // Abacus snapshot (single source of truth for bead state)
+    this.targetColumnSums = [6, 8, 4, 9, 5];
+    this.beadStates = [];
+
+    // Status flags
+    this.isVictory = false;
+    this.isFailure = false;
+    this.isPaused = false;
+  }
+
+  /**
+   * Clamp a numeric value within [min, max].
+   */
+  static clamp(value, min, max) {
+    if (!Number.isFinite(value)) return min;
+    return Math.min(max, Math.max(min, value));
+  }
+
+  /**
+   * Initialize state for a specific level and sync with the abacus board.
+   * @param {number} levelNumber
+   * @param {Abacus|null} abacus
+   */
+  initLevel(levelNumber, abacus = null) {
+    const safeLevel = GameState.clamp(
+      Math.floor(levelNumber),
+      1,
+      this.levelsUnlocked
+    );
+    const preset = LEVEL_PRESETS[safeLevel] || LEVEL_PRESETS[1];
+
+    this.selectedLevel = safeLevel;
+    this.score = 0;
+    this.combo = 0;
+    this.completedObjectives = 0;
+    this.totalObjectives = preset.totalObjectives;
+    this.playerActions = 0;
+    this.ledgerCountdown = preset.ledgerCountdown;
+    this.gravityDirection = preset.gravityDirection;
+    this.waterPressure = 0;
+    this.isOverflowing = false;
+    this.targetColumnSums = [...preset.targets];
+
+    // Clear outcome flags consistently
+    this.isVictory = false;
+    this.isFailure = false;
+    this.isPaused = false;
+
+    if (abacus) {
+      abacus.columnTargets = [...this.targetColumnSums];
+      abacus.columnTotals = new Array(abacus.columns).fill(0);
+      abacus.selectedBead = null;
+      abacus.buildBeads();
+      this.syncBeadsFromAbacus(abacus);
+    }
+
+    this.log("Level initialized", {
+      level: this.selectedLevel,
+      targets: this.targetColumnSums,
+      gravity: this.gravityDirection,
+      ledgerCountdown: this.ledgerCountdown,
+    });
+  }
+
+  /**
+   * Reset the current level cleanly.
+   * @param {Abacus|null} abacus
+   */
+  resetLevel(abacus = null) {
+    this.log("Resetting level", { level: this.selectedLevel });
+    this.initLevel(this.selectedLevel, abacus);
+  }
+
+  /**
+   * Mirror bead positions and values from the Abacus instance into GameState.
+   * @param {Abacus} abacus
+   */
+  syncBeadsFromAbacus(abacus) {
+    if (!abacus || !Array.isArray(abacus.beads)) return;
+    this.beadStates = abacus.beads.map((b) => ({
+      id: b.id,
+      columnIndex: b.columnIndex,
+      rowIndex: b.rowIndex,
+      value: b.value,
+      x: Math.round(b.x),
+      y: Math.round(b.y),
+      isHeaven: b.isHeaven,
+    }));
+  }
+
+  setPaused(paused) {
+    this.isPaused = Boolean(paused);
+    this.log("Pause state changed", { isPaused: this.isPaused });
+  }
+
+  setWaterPressure(pressure) {
+    this.waterPressure = GameState.clamp(pressure, 0, 100);
+    this.isOverflowing = this.waterPressure >= 100;
+  }
+
+  recordAction() {
+    if (this.isVictory || this.isFailure || this.isPaused) return;
+    this.playerActions += 1;
+    this.ledgerCountdown = Math.max(0, this.ledgerCountdown - 1);
+    this.log("Action recorded", {
+      playerActions: this.playerActions,
+      ledgerCountdown: this.ledgerCountdown,
+    });
+  }
+
+  markVictory() {
+    if (this.isFailure) return;
+    this.isVictory = true;
+    this.isFailure = false;
+    this.isPaused = false;
+    this.log("Victory reached", { level: this.selectedLevel, score: this.score });
+  }
+
+  markFailure() {
+    if (this.isVictory) return;
+    this.isFailure = true;
+    this.isVictory = false;
+    this.isPaused = false;
+    this.log("Failure reached", { level: this.selectedLevel, waterPressure: this.waterPressure });
+  }
+
+  log(event, detail = {}) {
+    console.log(`[GameState] ${event}:`, detail);
+  }
+}
+
+/* ==========================================================================
    Game Class
    ========================================================================== */
 
@@ -496,17 +662,22 @@ class Game {
     this.fpsTimer = 0;
 
     // ----------------------------------------------------------------------
-    // Screen & Game State
+    // Screen & Centralized Game State
     // ----------------------------------------------------------------------
     this.screens = new ScreenManager(SCREENS.LOADING);
-    this.state = {
-      isRunning: false,
-      loadingProgress: 0,
-      selectedLevel: 1,
-      score: 0,
-      combo: 0,
-      levelsUnlocked: 6,
-    };
+    this.state = new GameState();
+
+    // Sync GameState flags whenever the active screen changes
+    this.screens.onChange((nextScreen) => {
+      this.state.setPaused(nextScreen === SCREENS.PAUSE);
+      if (nextScreen === SCREENS.VICTORY) {
+        this.state.markVictory();
+      } else if (nextScreen === SCREENS.GAME_OVER) {
+        this.state.markFailure();
+      } else if (nextScreen === SCREENS.GAMEPLAY && (this.state.isVictory || this.state.isFailure)) {
+        this.state.resetLevel(this.abacus);
+      }
+    });
 
     // Background ambience & hillside paddy environment data
     this.raindrops = this.createRaindrops();
@@ -520,7 +691,10 @@ class Game {
     this.buttons = [];
 
     // Main terrace-sluice abacus board
-    this.abacus = new Abacus(this.logicalWidth, this.logicalHeight);
+    this.abacus = new Abacus(this.logicalWidth, this.logicalHeight, {
+      targets: this.state.targetColumnSums,
+    });
+    this.state.syncBeadsFromAbacus(this.abacus);
 
     // ----------------------------------------------------------------------
     // Input State (in logical coordinates)
