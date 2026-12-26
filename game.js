@@ -404,7 +404,36 @@ class Abacus {
     return count;
   }
 
+  /**
+   * Independent dual-lane status for Level 2+ split-lane boards.
+   * Lane A (index 0): columns 0..1
+   * Lane B (index 1): columns 2..4
+   */
+  getLaneStatus(laneIndex) {
+    const startCol = laneIndex === 0 ? 0 : 2;
+    const endCol = laneIndex === 0 ? 1 : this.columns - 1;
+    let sum = 0;
+    let target = 0;
+    let allColsBalanced = true;
+
+    for (let col = startCol; col <= endCol; col++) {
+      sum += this.columnTotals[col];
+      target += this.columnTargets[col];
+      if (this.getColumnStatus(col) !== "balanced") {
+        allColsBalanced = false;
+      }
+    }
+    return { sum, target, isBalanced: allColsBalanced };
+  }
+
+  areBothLanesBalanced() {
+    return this.getLaneStatus(0).isBalanced && this.getLaneStatus(1).isBalanced;
+  }
+
   areAllColumnsBalanced() {
+    if (this.isSplitLane) {
+      return this.areBothLanesBalanced();
+    }
     return this.getBalancedCount() === this.columns;
   }
 
@@ -632,14 +661,39 @@ class Abacus {
       ctx.lineTo(splitX, y + height - 10);
       ctx.stroke();
 
-      // Lane headers
+      // Independent lane headers with live dual-target progress
+      const laneA = this.getLaneStatus(0);
+      const laneB = this.getLaneStatus(1);
       const laneACenter = (this.getColumnX(0) + this.getColumnX(1)) / 2;
       const laneBCenter = (this.getColumnX(2) + this.getColumnX(4)) / 2;
-      ctx.fillStyle = "rgba(110, 198, 217, 0.9)";
-      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+
+      if (laneA.isBalanced) {
+        ctx.fillStyle = "rgba(110, 224, 160, 0.08)";
+        ctx.fillRect(x + 10, y + 10, splitX - (x + 14), height - 20);
+      }
+      if (laneB.isBalanced) {
+        ctx.fillStyle = "rgba(110, 224, 160, 0.08)";
+        ctx.fillRect(splitX + 4, y + 10, x + width - 10 - (splitX + 4), height - 20);
+      }
+
+      ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = "center";
-      ctx.fillText("LANE A", laneACenter, y - 58);
-      ctx.fillText("LANE B", laneBCenter, y - 58);
+      ctx.fillStyle = laneA.isBalanced ? "#6ee0a0" : "rgba(110, 198, 217, 0.92)";
+      ctx.fillText(
+        laneA.isBalanced
+          ? `LANE A ✓ ${laneA.sum}/${laneA.target}`
+          : `LANE A ${laneA.sum}/${laneA.target}`,
+        laneACenter,
+        y - 60
+      );
+      ctx.fillStyle = laneB.isBalanced ? "#6ee0a0" : "rgba(110, 198, 217, 0.92)";
+      ctx.fillText(
+        laneB.isBalanced
+          ? `LANE B ✓ ${laneB.sum}/${laneB.target}`
+          : `LANE B ${laneB.sum}/${laneB.target}`,
+        laneBCenter,
+        y - 60
+      );
     }
 
     // Vertical brass-and-wood column rods + target indicators & status highlights
