@@ -413,22 +413,64 @@ class Abacus {
     this.selectedBead = bead || null;
   }
 
+  /**
+   * Resolve bead-to-bead collisions and track boundaries inside a single
+   * column/deck (O(k) where k is the number of beads in that deck).
+   * Works consistently under any gravity direction because it checks actual
+   * ordered track coordinates.
+   */
+  resolveColumnPosition(movingBead, desiredY) {
+    let minAllowed = movingBead.minY;
+    let maxAllowed = movingBead.maxY;
+    const minSpacing = movingBead.radiusY * 2 + 2;
+
+    for (const other of this.beads) {
+      if (
+        other === movingBead ||
+        other.columnIndex !== movingBead.columnIndex ||
+        other.isHeaven !== movingBead.isHeaven
+      ) {
+        continue;
+      }
+
+      if (other.targetY < movingBead.targetY) {
+        minAllowed = Math.max(minAllowed, other.targetY + minSpacing);
+      } else {
+        maxAllowed = Math.min(maxAllowed, other.targetY - minSpacing);
+      }
+    }
+
+    const clampedY = Math.min(maxAllowed, Math.max(minAllowed, desiredY));
+    const blocked = Math.abs(clampedY - desiredY) > 0.5;
+    return { y: clampedY, blocked };
+  }
+
   moveSelectedBead(deltaY) {
     if (!this.selectedBead) {
       if (this.beads.length > 0) this.selectBead(this.beads[0]);
       return false;
     }
     const bead = this.selectedBead;
-    const isValid = bead.setTargetY(bead.targetY + deltaY);
-    bead.flashFeedback(isValid);
-    if (isValid) {
+    // Guard against simultaneous mouse drag + keyboard movement
+    if (bead.isDragging) return false;
+
+    const { y: resolvedY, blocked } = this.resolveColumnPosition(
+      bead,
+      bead.targetY + deltaY
+    );
+    const moved = Math.abs(resolvedY - bead.targetY) > 0.5;
+    bead.setTargetY(resolvedY);
+    bead.flashFeedback(!blocked && moved);
+
+    if (moved) {
       this.recalculateColumnTotals();
     }
-    return isValid;
+    return moved;
   }
 
   cycleSelectedBead(step) {
     if (this.beads.length === 0) return;
+    if (this.selectedBead && this.selectedBead.isDragging) return;
     if (!this.selectedBead) {
       this.selectBead(this.beads[0]);
       return;
@@ -441,9 +483,10 @@ class Abacus {
   handlePointerMove(px, py) {
     if (this.selectedBead && this.selectedBead.isDragging) {
       const bead = this.selectedBead;
-      const withinBounds = bead.setTargetY(py);
+      const { y: resolvedY, blocked } = this.resolveColumnPosition(bead, py);
+      bead.setTargetY(resolvedY);
       bead.y = bead.targetY;
-      if (!withinBounds) {
+      if (blocked) {
         bead.flashFeedback(false);
       }
       this.recalculateColumnTotals();
