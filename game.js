@@ -46,6 +46,7 @@ const SCREENS = Object.freeze({
   LOADING: "loading",
   MAIN_MENU: "main_menu",
   LEVEL_SELECT: "level_select",
+  INSTRUCTIONS: "instructions",
   GAMEPLAY: "gameplay",
   PAUSE: "pause",
   VICTORY: "victory",
@@ -56,6 +57,7 @@ const SCREEN_LABELS = Object.freeze({
   [SCREENS.LOADING]: "Loading",
   [SCREENS.MAIN_MENU]: "Main Menu",
   [SCREENS.LEVEL_SELECT]: "Level Selection",
+  [SCREENS.INSTRUCTIONS]: "Instructions",
   [SCREENS.GAMEPLAY]: "Gameplay",
   [SCREENS.PAUSE]: "Pause",
   [SCREENS.VICTORY]: "Victory",
@@ -1257,6 +1259,10 @@ class Game {
       this.state.setPaused(nextScreen === SCREENS.PAUSE);
       if (nextScreen === SCREENS.VICTORY) {
         this.state.markVictory();
+        // Unlock next level upon victory
+        if (this.state.selectedLevel >= this.state.levelsUnlocked && this.state.selectedLevel < 6) {
+          this.state.levelsUnlocked = this.state.selectedLevel + 1;
+        }
         this.audio.playVictory();
       } else if (nextScreen === SCREENS.GAME_OVER) {
         this.state.markFailure();
@@ -2147,6 +2153,9 @@ class Game {
       case SCREENS.LEVEL_SELECT:
         this.renderLevelSelect(ctx);
         break;
+      case SCREENS.INSTRUCTIONS:
+        this.renderInstructions(ctx);
+        break;
       case SCREENS.GAMEPLAY:
         this.renderGameplayHUD(ctx);
         break;
@@ -2193,11 +2202,39 @@ class Game {
     ctx.fillText("Quiet rhythms beneath the monsoon veranda", cx, 270);
     ctx.restore();
 
-    this.drawButton(ctx, cx - 140, 330, 280, 56, "Play", () => {
+    this.drawButton(ctx, cx - 140, 330, 280, 52, "Play", () => {
       this.setScreen(SCREENS.GAMEPLAY);
     });
-    this.drawButton(ctx, cx - 140, 404, 280, 56, "Level Select", () => {
+    this.drawButton(ctx, cx - 140, 396, 280, 52, "Level Select", () => {
       this.setScreen(SCREENS.LEVEL_SELECT);
+    });
+    this.drawButton(ctx, cx - 140, 462, 280, 52, "Instructions", () => {
+      this.setScreen(SCREENS.INSTRUCTIONS);
+    });
+  }
+
+  renderInstructions(ctx) {
+    this.drawModalCard(ctx, 640, 420, "How to Play", "Master the monsoon terrace-sluice abacus.");
+    const cx = this.logicalWidth / 2;
+    const lines = [
+      "• Click & drag beads along vertical rails (or Arrow / WASD / Tab keys).",
+      "• Slide 5-beads down and 1-beads up toward the center rail to add values.",
+      "• Match every column sum to its gold T:value badge above the rod.",
+      "• Watch the Ledger timer and Runoff % gauge to avoid locks or overflow.",
+      "• Level 2+: Split lanes rotate gravity clockwise every 5 valid actions.",
+    ];
+    ctx.save();
+    ctx.fillStyle = GAME_CONFIG.colors.textPrimary;
+    ctx.font = '400 16px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    lines.forEach((line, i) => {
+      ctx.fillText(line, cx - 280, 315 + i * 34);
+    });
+    ctx.restore();
+
+    this.drawButton(ctx, cx - 120, 502, 240, 46, "Back to Menu", () => {
+      this.setScreen(SCREENS.MAIN_MENU);
     });
   }
 
@@ -2463,16 +2500,44 @@ class Game {
   }
 
   renderPauseOverlay(ctx) {
-    this.drawModalCard(ctx, 440, 340, "Paused", "Take a breath while the rain falls.");
+    const heading = this.confirmingRestart ? "Restart Level?" : "Paused";
+    const sub = this.confirmingRestart
+      ? "Current progress on this level will reset."
+      : "Take a breath while the rain falls.";
+    this.drawModalCard(ctx, 440, 390, heading, sub);
 
     const cx = this.logicalWidth / 2;
-    this.drawButton(ctx, cx - 125, 340, 250, 48, "Resume", () => {
+    if (this.confirmingRestart) {
+      this.drawButton(ctx, cx - 125, 340, 250, 46, "Confirm Restart", () => {
+        this.confirmingRestart = false;
+        this.state.resetLevel(this.abacus);
+        this.setScreen(SCREENS.GAMEPLAY);
+      });
+      this.drawButton(ctx, cx - 125, 398, 250, 46, "Cancel", () => {
+        this.confirmingRestart = false;
+      });
+      return;
+    }
+
+    this.drawButton(ctx, cx - 125, 316, 250, 44, "Resume", () => {
       this.setScreen(SCREENS.GAMEPLAY);
     });
-    this.drawButton(ctx, cx - 125, 402, 250, 48, "Level Select", () => {
-      this.setScreen(SCREENS.LEVEL_SELECT);
+    this.drawButton(ctx, cx - 125, 370, 250, 44, "Restart Level", () => {
+      this.confirmingRestart = true;
     });
-    this.drawButton(ctx, cx - 125, 464, 250, 48, "Main Menu", () => {
+    this.drawButton(
+      ctx,
+      cx - 125,
+      424,
+      250,
+      44,
+      this.audio.isMuted ? "Audio: Muted" : "Audio: On",
+      () => {
+        this.audio.unlock();
+        this.audio.toggleMute();
+      }
+    );
+    this.drawButton(ctx, cx - 125, 478, 250, 44, "Main Menu", () => {
       this.setScreen(SCREENS.MAIN_MENU);
     });
   }
