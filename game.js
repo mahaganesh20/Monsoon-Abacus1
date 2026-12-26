@@ -2159,13 +2159,39 @@ class Game {
   }
 
   renderResultOverlay(ctx, heading, subtitle) {
-    this.drawModalCard(ctx, 460, 300, heading, subtitle);
+    const isVictory = this.screens.is(SCREENS.VICTORY);
+    const reason = isVictory
+      ? `Score: ${this.state.score}  •  Actions: ${this.state.playerActions}`
+      : this.state.isOverflowing
+      ? `Channel Overflow!  •  Balanced: ${this.state.completedObjectives}/${this.state.totalObjectives}`
+      : `Ledger Locked!  •  Balanced: ${this.state.completedObjectives}/${this.state.totalObjectives}`;
+
+    this.drawModalCard(ctx, 500, 348, heading, subtitle);
 
     const cx = this.logicalWidth / 2;
-    this.drawButton(ctx, cx - 125, 355, 250, 48, "Play Again", () => {
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = isVictory ? "#7ee0a8" : "#ffada3";
+    ctx.font = '600 16px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(reason, cx, 326);
+    ctx.restore();
+
+    let btnY = 358;
+    if (isVictory && this.state.selectedLevel < this.state.levelsUnlocked) {
+      const nextLevel = this.state.selectedLevel + 1;
+      this.drawButton(ctx, cx - 135, btnY, 270, 46, `Continue to Level ${nextLevel}`, () => {
+        this.state.initLevel(nextLevel, this.abacus);
+        this.setScreen(SCREENS.GAMEPLAY);
+      });
+      btnY += 56;
+    }
+
+    this.drawButton(ctx, cx - 135, btnY, 270, 46, isVictory ? "Play Again" : "Retry", () => {
+      this.state.resetLevel(this.abacus);
       this.setScreen(SCREENS.GAMEPLAY);
     });
-    this.drawButton(ctx, cx - 125, 417, 250, 48, "Main Menu", () => {
+    this.drawButton(ctx, cx - 135, btnY + 56, 270, 46, "Main Menu", () => {
       this.setScreen(SCREENS.MAIN_MENU);
     });
   }
