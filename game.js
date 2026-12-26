@@ -1,6 +1,6 @@
 /**
  * Monsoon Abacus
- * Phase 2: Canvas Rendering and Screen Management
+ * Phase 3: Hillside Paddy Sluice Environment
  */
 
 "use strict";
@@ -18,19 +18,19 @@ const GAME_CONFIG = Object.freeze({
   loadingDurationMs: 600,
   raindropCount: 72,
   colors: {
-    skyTop: "#122933",
-    skyMid: "#193a47",
-    skyBottom: "#0a161d",
-    horizon: "#0d1f28",
-    rain: "rgba(170, 224, 238, 0.22)",
-    panelBg: "rgba(11, 24, 31, 0.82)",
-    panelBorder: "rgba(110, 198, 217, 0.28)",
+    skyTop: "#1f3c4a",
+    skyMid: "#39616e",
+    skyBottom: "#6d8f8e",
+    horizon: "#233c2e",
+    rain: "rgba(215, 238, 244, 0.24)",
+    panelBg: "rgba(11, 24, 31, 0.84)",
+    panelBorder: "rgba(110, 198, 217, 0.32)",
     accentRain: "#6ec6d9",
     accentBrass: "#d4a853",
     textPrimary: "#e8f1f2",
     textMuted: "#8fa9b3",
-    buttonBg: "rgba(25, 52, 64, 0.9)",
-    buttonHover: "rgba(42, 82, 98, 0.95)",
+    buttonBg: "rgba(20, 44, 54, 0.9)",
+    buttonHover: "rgba(38, 76, 92, 0.95)",
   },
 });
 
@@ -138,8 +138,13 @@ class Game {
       levelsUnlocked: 6,
     };
 
-    // Background ambience (rain streaks)
+    // Background ambience & hillside paddy environment data
     this.raindrops = this.createRaindrops();
+    this.clouds = this.createClouds();
+    this.riceTufts = this.createRiceTufts();
+    this.waterRipples = this.createWaterRipples();
+    this.rocks = this.createRocks();
+    this.waterFlowOffset = 0;
 
     // Interactive UI buttons rebuilt per active screen (in logical coords)
     this.buttons = [];
@@ -296,6 +301,77 @@ class Game {
     return drops;
   }
 
+  createClouds() {
+    return [
+      { x: 120, y: 82, scale: 1.15, speed: 9, alpha: 0.36 },
+      { x: 460, y: 62, scale: 1.45, speed: 6, alpha: 0.3 },
+      { x: 860, y: 98, scale: 1.25, speed: 11, alpha: 0.34 },
+      { x: 1180, y: 70, scale: 1.0, speed: 8, alpha: 0.28 },
+      { x: 300, y: 148, scale: 0.95, speed: 14, alpha: 0.22 },
+      { x: 980, y: 158, scale: 1.1, speed: 13, alpha: 0.2 },
+    ];
+  }
+
+  createRiceTufts() {
+    const tufts = [];
+    // 4 stepped terrace bands (matching renderTerraces y positions)
+    const bands = [
+      { yMin: 344, yMax: 374, xStart: 40, xEnd: 1240, step: 44, size: 12 },
+      { yMin: 422, yMax: 464, xStart: 30, xEnd: 1250, step: 42, size: 16 },
+      { yMin: 512, yMax: 562, xStart: 20, xEnd: 1260, step: 46, size: 20 },
+      { yMin: 616, yMax: 678, xStart: 15, xEnd: 1265, step: 50, size: 24 },
+    ];
+
+    for (const band of bands) {
+      for (let x = band.xStart; x <= band.xEnd; x += band.step) {
+        // Leave clear space where irrigation channels flow
+        if (Math.abs(x - 245) < 38 || Math.abs(x - 1035) < 38 || Math.abs(x - 640) < 34) {
+          continue;
+        }
+        const y = band.yMin + Math.random() * (band.yMax - band.yMin);
+        tufts.push({
+          x: x + (Math.random() - 0.5) * 14,
+          y,
+          height: band.size + Math.random() * 6,
+          phase: Math.random() * Math.PI * 2,
+          shade: Math.random() > 0.45 ? "#5b9a47" : "#49823a",
+        });
+      }
+    }
+    return tufts;
+  }
+
+  createWaterRipples() {
+    const ripples = [];
+    const terraceYs = [358, 442, 536, 646];
+    for (let i = 0; i < 18; i++) {
+      ripples.push({
+        x: 60 + Math.random() * (this.logicalWidth - 120),
+        y: terraceYs[i % terraceYs.length] + (Math.random() - 0.5) * 26,
+        radius: 6 + Math.random() * 14,
+        speed: 0.45 + Math.random() * 0.45,
+        phase: Math.random(),
+      });
+    }
+    return ripples;
+  }
+
+  createRocks() {
+    return [
+      { x: 192, y: 388, rx: 14, ry: 8 },
+      { x: 298, y: 392, rx: 11, ry: 7 },
+      { x: 985, y: 478, rx: 16, ry: 9 },
+      { x: 1086, y: 482, rx: 12, ry: 7 },
+      { x: 586, y: 584, rx: 15, ry: 9 },
+      { x: 696, y: 588, rx: 13, ry: 7 },
+      { x: 140, y: 582, rx: 18, ry: 9 },
+      { x: 430, y: 478, rx: 13, ry: 7 },
+      { x: 840, y: 690, rx: 17, ry: 9 },
+      { x: 350, y: 692, rx: 15, ry: 8 },
+      { x: 1175, y: 584, rx: 16, ry: 8 },
+    ];
+  }
+
   /* ------------------------------------------------------------------------
      Input Handling (Mapped to Logical Coordinates)
      ------------------------------------------------------------------------ */
@@ -384,6 +460,18 @@ class Game {
     const w = this.logicalWidth;
     const h = this.logicalHeight;
 
+    // Flowing water animation offset
+    this.waterFlowOffset = (this.waterFlowOffset + dt * 58) % 28;
+
+    // Drift monsoon clouds slowly across the sky
+    for (const cloud of this.clouds) {
+      cloud.x += cloud.speed * dt;
+      if (cloud.x > w + 220) {
+        cloud.x = -220;
+      }
+    }
+
+    // Animate falling rain streaks
     for (const drop of this.raindrops) {
       drop.x += drop.drift * dt;
       drop.y += drop.speed * dt;
@@ -392,6 +480,11 @@ class Game {
         drop.x = Math.random() * (w + 180);
         drop.y = -drop.length - Math.random() * 60;
       }
+    }
+
+    // Expand subtle rain ripples on flooded paddy surfaces
+    for (const ripple of this.waterRipples) {
+      ripple.phase = (ripple.phase + dt * ripple.speed) % 1;
     }
   }
 
@@ -414,38 +507,274 @@ class Game {
   }
 
   /**
-   * Layer 1: Atmospheric monsoon background.
+   * Layer 1: Hillside paddy sluice environment.
    */
   renderBackground(ctx) {
+    this.renderSkyAndClouds(ctx);
+    this.renderDistantHills(ctx);
+    this.renderPaddyTerraces(ctx);
+    this.renderIrrigationChannels(ctx);
+    this.renderSluiceGates(ctx);
+    this.renderRocksAndRice(ctx);
+    this.renderRainAndMist(ctx);
+  }
+
+  renderSkyAndClouds(ctx) {
     const w = this.logicalWidth;
     const h = this.logicalHeight;
     const c = GAME_CONFIG.colors;
 
-    // Sky gradient
-    const gradient = ctx.createLinearGradient(0, 0, 0, h);
-    gradient.addColorStop(0, c.skyTop);
-    gradient.addColorStop(0.55, c.skyMid);
-    gradient.addColorStop(1, c.skyBottom);
-    ctx.fillStyle = gradient;
+    // Overcast monsoon sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, 360);
+    sky.addColorStop(0, c.skyTop);
+    sky.addColorStop(0.58, c.skyMid);
+    sky.addColorStop(1, c.skyBottom);
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    // Soft ambient glow behind the central veranda frame
-    const glow = ctx.createRadialGradient(
-      w * 0.5,
-      h * 0.42,
-      40,
-      w * 0.5,
-      h * 0.42,
-      w * 0.48
-    );
-    glow.addColorStop(0, "rgba(110, 198, 217, 0.12)");
-    glow.addColorStop(1, "rgba(110, 198, 217, 0)");
+    // Subtle diffused sun break through clouds
+    const glow = ctx.createRadialGradient(w * 0.5, 130, 20, w * 0.5, 130, 340);
+    glow.addColorStop(0, "rgba(210, 232, 224, 0.2)");
+    glow.addColorStop(1, "rgba(210, 232, 224, 0)");
     ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, w, 360);
 
-    // Subtle rain streaks
+    // Drifting monsoon cloud puffs
     ctx.save();
-    ctx.strokeStyle = c.rain;
+    for (const cloud of this.clouds) {
+      ctx.fillStyle = `rgba(214, 229, 232, ${cloud.alpha})`;
+      ctx.beginPath();
+      const s = cloud.scale;
+      ctx.ellipse(cloud.x, cloud.y, 72 * s, 26 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(cloud.x - 42 * s, cloud.y + 8 * s, 48 * s, 20 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(cloud.x + 48 * s, cloud.y + 10 * s, 54 * s, 22 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  renderDistantHills(ctx) {
+    const w = this.logicalWidth;
+
+    // Far misty mountain ridge
+    ctx.fillStyle = "#3f6968";
+    ctx.beginPath();
+    ctx.moveTo(0, 330);
+    ctx.quadraticCurveTo(180, 175, 390, 255);
+    ctx.quadraticCurveTo(640, 155, 890, 248);
+    ctx.quadraticCurveTo(1110, 180, w, 240);
+    ctx.lineTo(w, 360);
+    ctx.lineTo(0, 360);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid lush green hills
+    ctx.fillStyle = "#345e47";
+    ctx.beginPath();
+    ctx.moveTo(0, 330);
+    ctx.quadraticCurveTo(220, 225, 480, 290);
+    ctx.quadraticCurveTo(760, 210, 1020, 282);
+    ctx.quadraticCurveTo(1180, 240, w, 275);
+    ctx.lineTo(w, 380);
+    ctx.lineTo(0, 380);
+    ctx.closePath();
+    ctx.fill();
+
+    // Atmospheric mist band separating hills from terraces
+    const mist = ctx.createLinearGradient(0, 255, 0, 355);
+    mist.addColorStop(0, "rgba(182, 210, 208, 0)");
+    mist.addColorStop(0.65, "rgba(182, 210, 208, 0.22)");
+    mist.addColorStop(1, "rgba(182, 210, 208, 0)");
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, 255, w, 100);
+  }
+
+  renderPaddyTerraces(ctx) {
+    const w = this.logicalWidth;
+    const terraces = [
+      { y: 332, waterH: 52, bundH: 18, waterTop: "#4f8d96", waterBot: "#3a717a", soil: "#4c3f30", grass: "#497d3a" },
+      { y: 402, waterH: 68, bundH: 20, waterTop: "#48858e", waterBot: "#346872", soil: "#46382a", grass: "#427335" },
+      { y: 490, waterH: 84, bundH: 22, waterTop: "#407a84", waterBot: "#2d5d67", soil: "#3f3225", grass: "#3b6930" },
+      { y: 596, waterH: 102, bundH: 22, waterTop: "#366c77", waterBot: "#254e58", soil: "#362b20", grass: "#315b29" },
+    ];
+
+    for (const t of terraces) {
+      // Flooded paddy water surface
+      const grad = ctx.createLinearGradient(0, t.y, 0, t.y + t.waterH);
+      grad.addColorStop(0, t.waterTop);
+      grad.addColorStop(1, t.waterBot);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, t.y, w, t.waterH);
+
+      // Soft sky shimmer across paddy water
+      ctx.fillStyle = "rgba(210, 240, 244, 0.1)";
+      ctx.fillRect(0, t.y + 4, w, Math.max(8, t.waterH * 0.22));
+
+      // Earthen terrace bund / soil embankment
+      ctx.fillStyle = t.soil;
+      ctx.fillRect(0, t.y + t.waterH, w, t.bundH);
+
+      // Lush grassy lip along top of the bund
+      ctx.fillStyle = t.grass;
+      ctx.fillRect(0, t.y + t.waterH - 3, w, 7);
+    }
+
+    // Subtle expanding rain ripples on the paddy water
+    ctx.save();
+    ctx.lineWidth = 1.1;
+    for (const r of this.waterRipples) {
+      const alpha = (1 - r.phase) * 0.28;
+      ctx.strokeStyle = `rgba(218, 244, 248, ${alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(
+        r.x,
+        r.y,
+        r.radius * (0.4 + r.phase * 1.1),
+        r.radius * 0.34 * (0.4 + r.phase * 1.1),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  renderIrrigationChannels(ctx) {
+    // Vertical sluice channels connecting terrace layers
+    const channels = [
+      { x: 228, y: 332, w: 34, h: 162 },
+      { x: 1018, y: 402, w: 34, h: 194 },
+      { x: 623, y: 490, w: 34, h: 230 },
+    ];
+
+    for (const ch of channels) {
+      // Stone/earth channel walls
+      ctx.fillStyle = "#2f2a24";
+      ctx.fillRect(ch.x - 5, ch.y, ch.w + 10, ch.h);
+
+      // Flowing channel water base
+      const waterGrad = ctx.createLinearGradient(ch.x, 0, ch.x + ch.w, 0);
+      waterGrad.addColorStop(0, "#2f6e7c");
+      waterGrad.addColorStop(0.5, "#67bacb");
+      waterGrad.addColorStop(1, "#2f6e7c");
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(ch.x, ch.y, ch.w, ch.h);
+
+      // Animated flowing streaks
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ch.x, ch.y, ch.w, ch.h);
+      ctx.clip();
+
+      ctx.strokeStyle = "rgba(225, 248, 252, 0.55)";
+      ctx.lineWidth = 2;
+      for (let y = ch.y - 28 + this.waterFlowOffset; y < ch.y + ch.h + 28; y += 28) {
+        ctx.beginPath();
+        ctx.moveTo(ch.x + 9, y);
+        ctx.lineTo(ch.x + 9, y + 14);
+        ctx.moveTo(ch.x + ch.w - 9, y + 12);
+        ctx.lineTo(ch.x + ch.w - 9, y + 25);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Splash foam at the bottom outlet of each channel
+      const foamY = ch.y + ch.h - 4;
+      ctx.fillStyle = "rgba(226, 246, 250, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(ch.x + ch.w / 2, foamY, ch.w * 0.72, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  renderSluiceGates(ctx) {
+    const gates = [
+      { x: 245, y: 382 },
+      { x: 1035, y: 468 },
+      { x: 640, y: 572 },
+    ];
+
+    for (const g of gates) {
+      ctx.save();
+      // Shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+      ctx.fillRect(g.x - 28, g.y + 10, 56, 8);
+
+      // Wooden gate planks
+      ctx.fillStyle = "#6e4c2e";
+      ctx.fillRect(g.x - 20, g.y - 24, 40, 32);
+
+      // Horizontal plank lines
+      ctx.strokeStyle = "#472f1b";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(g.x - 20, g.y - 14);
+      ctx.lineTo(g.x + 20, g.y - 14);
+      ctx.moveTo(g.x - 20, g.y - 4);
+      ctx.lineTo(g.x + 20, g.y - 4);
+      ctx.stroke();
+
+      // Vertical timber posts
+      ctx.fillStyle = "#523720";
+      ctx.fillRect(g.x - 26, g.y - 36, 9, 48);
+      ctx.fillRect(g.x + 17, g.y - 36, 9, 48);
+
+      // Top crossbeam
+      ctx.fillStyle = "#7d5836";
+      ctx.fillRect(g.x - 32, g.y - 40, 64, 9);
+
+      // Small iron bolts / brackets
+      ctx.fillStyle = "#2b3236";
+      ctx.fillRect(g.x - 24, g.y - 38, 4, 4);
+      ctx.fillRect(g.x + 20, g.y - 38, 4, 4);
+      ctx.restore();
+    }
+  }
+
+  renderRocksAndRice(ctx) {
+    // River rocks along the earthen bunds
+    ctx.save();
+    for (const rock of this.rocks) {
+      ctx.fillStyle = "#5a6361";
+      ctx.beginPath();
+      ctx.ellipse(rock.x, rock.y, rock.rx, rock.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(215, 226, 224, 0.25)";
+      ctx.beginPath();
+      ctx.ellipse(rock.x - rock.rx * 0.25, rock.y - rock.ry * 0.28, rock.rx * 0.45, rock.ry * 0.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Gently swaying rice plants
+    ctx.save();
+    ctx.lineCap = "round";
+    for (const tuft of this.riceTufts) {
+      const sway = Math.sin(this.elapsedTime * 1.9 + tuft.phase) * 3.5;
+      ctx.strokeStyle = tuft.shade;
+      ctx.lineWidth = 2;
+
+      ctx.beginPath();
+      // Left blade
+      ctx.moveTo(tuft.x, tuft.y);
+      ctx.quadraticCurveTo(tuft.x - 4, tuft.y - tuft.height * 0.6, tuft.x - 6 + sway, tuft.y - tuft.height);
+      // Center blade
+      ctx.moveTo(tuft.x, tuft.y);
+      ctx.quadraticCurveTo(tuft.x + sway * 0.4, tuft.y - tuft.height * 0.65, tuft.x + sway, tuft.y - tuft.height - 3);
+      // Right blade
+      ctx.moveTo(tuft.x, tuft.y);
+      ctx.quadraticCurveTo(tuft.x + 4, tuft.y - tuft.height * 0.55, tuft.x + 7 + sway, tuft.y - tuft.height + 1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  renderRainAndMist(ctx) {
+    // Diagonal monsoon rain streaks
+    ctx.save();
+    ctx.strokeStyle = GAME_CONFIG.colors.rain;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     for (const drop of this.raindrops) {
@@ -454,17 +783,6 @@ class Game {
     }
     ctx.stroke();
     ctx.restore();
-
-    // Distant horizon silhouette / veranda ledge
-    ctx.fillStyle = c.horizon;
-    ctx.fillRect(0, h - 108, w, 108);
-
-    ctx.strokeStyle = "rgba(212, 168, 83, 0.18)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, h - 108);
-    ctx.lineTo(w, h - 108);
-    ctx.stroke();
   }
 
   /**
